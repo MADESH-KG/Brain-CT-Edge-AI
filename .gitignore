@@ -20,3 +20,4 @@ processed.png
 .vscode/
 .DS_Store
 Thumbs.db
+.venv-wsl/
