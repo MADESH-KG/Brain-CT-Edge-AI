@@ -88,7 +88,7 @@ IMAGE_SIZE = (
 )
 
 BATCH_SIZE = 8
-EPOCHS = 5
+EPOCHS = 30
 
 LEARNING_RATE = 1e-4
 
@@ -273,7 +273,7 @@ def dice_loss(
 
 
 # ============================================================
-# SEGMENTATION LOSS
+# WEIGHTED BCE + DICE SEGMENTATION LOSS
 # ============================================================
 
 def segmentation_loss(
@@ -281,28 +281,61 @@ def segmentation_loss(
     y_pred
 ):
 
-    # Binary cross entropy.
-
-    bce = tf.keras.losses.binary_crossentropy(
+    y_true = tf.cast(
         y_true,
-        y_pred
+        tf.float32
     )
 
-    bce = tf.reduce_mean(
-        bce
+    y_pred = tf.cast(
+        y_pred,
+        tf.float32
     )
 
-    # Dice loss.
+    # --------------------------------------------------------
+    # Weighted Binary Cross Entropy
+    #
+    # Edema pixels are rare compared with background pixels.
+    # Give positive edema pixels more importance.
+    # --------------------------------------------------------
+
+    positive_weight = 5.0
+
+    epsilon = tf.keras.backend.epsilon()
+
+    y_pred = tf.clip_by_value(
+        y_pred,
+        epsilon,
+        1.0 - epsilon
+    )
+
+    weighted_bce = -(
+        positive_weight
+        * y_true
+        * tf.math.log(y_pred)
+        +
+        (1.0 - y_true)
+        * tf.math.log(1.0 - y_pred)
+    )
+
+    weighted_bce = tf.reduce_mean(
+        weighted_bce
+    )
+
+    # --------------------------------------------------------
+    # Dice Loss
+    # --------------------------------------------------------
 
     dl = dice_loss(
         y_true,
         y_pred
     )
 
-    # Combined loss.
+    # --------------------------------------------------------
+    # Combined Loss
+    # --------------------------------------------------------
 
     return (
-        bce
+        weighted_bce
         +
         dl
     )
@@ -496,69 +529,118 @@ print("=" * 70)
 print("VERIFYING TRAINING BATCH")
 print("=" * 70)
 
-test_images, test_masks = (
-    train_generator[0]
+# ------------------------------------------------------------
+# IMPORTANT
+# ------------------------------------------------------------
+# Batch size is currently 1.
+#
+# Therefore, train_generator[0] may contain a negative
+# CT slice with an empty edema mask.
+#
+# We search the first 100 batches until we find a
+# positive edema mask.
+# ------------------------------------------------------------
+
+positive_found = False
+
+max_check = min(
+    len(train_generator),
+    100
 )
 
-print()
-print(
-    "Images:",
-    test_images.shape
-)
+for batch_index in range(max_check):
 
-print(
-    "Masks:",
-    test_masks.shape
-)
-
-print(
-    "Image dtype:",
-    test_images.dtype
-)
-
-print(
-    "Mask dtype:",
-    test_masks.dtype
-)
-
-print(
-    "Image range:",
-    float(test_images.min()),
-    "to",
-    float(test_images.max())
-)
-
-mask_values = tf.unique(
-    tf.reshape(
-        tf.convert_to_tensor(
-            test_masks
-        ),
-        [-1]
+    test_images, test_masks = (
+        train_generator[batch_index]
     )
-)[0].numpy()
 
-print(
-    "Mask values:",
-    mask_values
-)
+    mask_pixels = float(
+        test_masks.sum()
+    )
 
-print(
-    "Mask pixels:",
-    float(test_masks.sum())
-)
+    print(
+        f"Checking batch {batch_index:03d} | "
+        f"Mask pixels: {mask_pixels:.0f}"
+    )
 
-if test_masks.sum() <= 0:
+    if mask_pixels > 0:
+
+        positive_found = True
+
+        print()
+        print(
+            "Positive batch found:",
+            batch_index
+        )
+
+        print()
+
+        print(
+            "Images:",
+            test_images.shape
+        )
+
+        print(
+            "Masks:",
+            test_masks.shape
+        )
+
+        print(
+            "Image dtype:",
+            test_images.dtype
+        )
+
+        print(
+            "Mask dtype:",
+            test_masks.dtype
+        )
+
+        print(
+            "Image range:",
+            float(test_images.min()),
+            "to",
+            float(test_images.max())
+        )
+
+        mask_values = tf.unique(
+            tf.reshape(
+                tf.convert_to_tensor(
+                    test_masks
+                ),
+                [-1]
+            )
+        )[0].numpy()
+
+        print(
+            "Mask values:",
+            mask_values
+        )
+
+        print(
+            "Mask pixels:",
+            mask_pixels
+        )
+
+        break
+
+
+# ------------------------------------------------------------
+# VERIFY POSITIVE MASK WAS FOUND
+# ------------------------------------------------------------
+
+if not positive_found:
 
     raise RuntimeError(
-        "Training batch contains no positive "
-        "edema pixels."
+        "Could not find a positive edema mask "
+        "in the first 100 training batches."
     )
 
+
 print()
+
 print(
     "Training batch verification: SUCCESS"
 )
-
 
 # ============================================================
 # BUILD PRETRAINED MODEL
@@ -571,7 +653,7 @@ print("=" * 70)
 
 print()
 print(
-    "Using ImageNet pretrained weights."
+    "Using ImageNet-pretrained MobileNetV3Small encoder weights."
 )
 
 model = build_edema_unet(

@@ -83,8 +83,8 @@ def load_mask(mask_path):
 
 def validate_sample(row):
 
-    image_path = Path(row["image_path"])
-    mask_path = Path(row["mask_path"])
+    image_path = Path(str(row["image_path"]).replace("\\", "/"))
+    mask_path = Path(str(row["mask_path"]).replace("\\", "/"))
 
     if not image_path.exists():
         raise FileNotFoundError(

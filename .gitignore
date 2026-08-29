@@ -1,23 +1,35 @@
-venv/
-dataset/
-
+# Python
 __pycache__/
-*.pyc
-.ipynb_checkpoints/
+*.py[cod]
+*.pyo
 
-*.h5
+# Virtual environments
+brainct-venv/
+.venv/
+venv/
+
+# Datasets / medical images
+dataset/
+*.dcm
+*.nii
+*.nii.gz
+
+# Model weights
 *.keras
-*.tflite
+*.h5
+*.hdf5
+models/checkpoints/
 
+# Logs
 logs/
 *.log
-checkpoints/
-runs/
 
-processed.jpg
-processed.png
+# Jupyter
+.ipynb_checkpoints/
 
-.vscode/
+# Environment / secrets
+.env
+
+# OS
 .DS_Store
 Thumbs.db
-.venv-wsl/
