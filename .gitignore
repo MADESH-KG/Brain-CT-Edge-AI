@@ -33,3 +33,13 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+# WSL virtual environment
+.venv-wsl/
+
+# Generated test/visualization files
+*.png
+*.jpg
+*.jpeg
+
+# Temporary files
+0

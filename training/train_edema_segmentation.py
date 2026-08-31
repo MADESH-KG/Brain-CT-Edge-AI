@@ -1,25 +1,34 @@
 """
-Train MobileNetV3Small + U-Net for brain CT edema segmentation.
+Train MobileNetV3Small + U-Net for Brain CT edema segmentation.
 
 Input:
     224 x 224 grayscale CT slices
 
 Output:
-    224 x 224 binary edema segmentation mask
+    224 x 224 binary edema probability mask
 
 Training strategy:
     - ImageNet-pretrained MobileNetV3Small encoder
+    - Frozen pretrained encoder
     - U-Net style decoder
     - Positive-slice oversampling
-    - BCE + Dice loss
+    - Weighted BCE + Dice loss
     - Dice + IoU metrics
     - Best-model checkpointing
     - Early stopping
     - Learning-rate reduction
+    - Final model saving
+    - Training history saving
 """
+
+
+# ============================================================
+# IMPORTS
+# ============================================================
 
 import os
 import sys
+import json
 from pathlib import Path
 
 
@@ -36,6 +45,7 @@ PROJECT_ROOT = Path(
 )
 
 if str(PROJECT_ROOT) not in sys.path:
+
     sys.path.insert(
         0,
         str(PROJECT_ROOT)
@@ -60,9 +70,49 @@ os.environ["TF_XLA_FLAGS"] = (
 import tensorflow as tf
 
 
-# Disable automatic JIT.
+# Disable automatic XLA JIT.
 
 tf.config.optimizer.set_jit(False)
+
+
+# ============================================================
+# GPU CONFIGURATION
+# ============================================================
+
+print()
+print("=" * 70)
+print("TENSORFLOW / GPU INFORMATION")
+print("=" * 70)
+
+gpus = tf.config.list_physical_devices(
+    "GPU"
+)
+
+print(
+    "GPUs detected:",
+    len(gpus)
+)
+
+for gpu in gpus:
+
+    print(
+        "GPU:",
+        gpu
+    )
+
+    try:
+
+        tf.config.experimental.set_memory_growth(
+            gpu,
+            True
+        )
+
+    except Exception as e:
+
+        print(
+            "Could not enable memory growth:",
+            e
+        )
 
 
 # ============================================================
@@ -88,9 +138,15 @@ IMAGE_SIZE = (
 )
 
 BATCH_SIZE = 8
-EPOCHS = 30
+
+EPOCHS = 20
 
 LEARNING_RATE = 1e-4
+
+
+# ============================================================
+# DATA PATHS
+# ============================================================
 
 TRAIN_CSV = (
     PROJECT_ROOT
@@ -104,77 +160,39 @@ VAL_CSV = (
     "dataset/edema_processed/validation.csv"
 )
 
+
+# ============================================================
+# OUTPUT PATHS
+# ============================================================
+
 CHECKPOINT_DIR = (
     PROJECT_ROOT
     /
     "models/checkpoints/edema_mobilenetv3"
 )
 
-FINAL_MODEL = (
-    PROJECT_ROOT
-    /
-    "models/edema_mobilenetv3_unet.keras"
-)
-
-
-# ============================================================
-# GPU CONFIGURATION
-# ============================================================
-
-gpus = tf.config.list_physical_devices(
-    "GPU"
-)
-
-print()
-print("=" * 70)
-print("MOBILENETV3 + U-NET EDEMA SEGMENTATION")
-print("=" * 70)
-
-print()
-print("Project root:")
-print(PROJECT_ROOT)
-
-print()
-print("TensorFlow:")
-print(tf.__version__)
-
-print()
-print("GPUs:")
-print(gpus)
-
-
-if gpus:
-
-    for gpu in gpus:
-
-        try:
-
-            tf.config.experimental.set_memory_growth(
-                gpu,
-                True
-            )
-
-        except RuntimeError as e:
-
-            print(
-                "GPU configuration warning:",
-                e
-            )
-
-else:
-
-    print()
-    print("WARNING: GPU NOT DETECTED")
-    print("Training will use CPU.")
-
-
-# ============================================================
-# CREATE CHECKPOINT DIRECTORY
-# ============================================================
-
 CHECKPOINT_DIR.mkdir(
     parents=True,
     exist_ok=True
+)
+
+
+BEST_MODEL = (
+    CHECKPOINT_DIR
+    /
+    "best_model.keras"
+)
+
+FINAL_MODEL = (
+    PROJECT_ROOT
+    /
+    "models/edema_mobilenetv3_final.keras"
+)
+
+HISTORY_FILE = (
+    CHECKPOINT_DIR
+    /
+    "training_history.json"
 )
 
 
@@ -202,8 +220,9 @@ def dice_coefficient(
         tf.float32
     )
 
-    # Calculate Dice separately
-    # for each image in the batch.
+    # --------------------------------------------------------
+    # Flatten each image separately.
+    # --------------------------------------------------------
 
     y_true = tf.reshape(
         y_true,
@@ -221,10 +240,18 @@ def dice_coefficient(
         ]
     )
 
+    # --------------------------------------------------------
+    # Intersection.
+    # --------------------------------------------------------
+
     intersection = tf.reduce_sum(
         y_true * y_pred,
         axis=1
     )
+
+    # --------------------------------------------------------
+    # Denominator.
+    # --------------------------------------------------------
 
     denominator = (
         tf.reduce_sum(
@@ -237,6 +264,10 @@ def dice_coefficient(
             axis=1
         )
     )
+
+    # --------------------------------------------------------
+    # Dice.
+    # --------------------------------------------------------
 
     dice = (
         2.0 * intersection
@@ -273,7 +304,7 @@ def dice_loss(
 
 
 # ============================================================
-# WEIGHTED BCE + DICE SEGMENTATION LOSS
+# WEIGHTED BCE + DICE LOSS
 # ============================================================
 
 def segmentation_loss(
@@ -292,10 +323,9 @@ def segmentation_loss(
     )
 
     # --------------------------------------------------------
-    # Weighted Binary Cross Entropy
+    # Positive edema pixels are relatively rare.
     #
-    # Edema pixels are rare compared with background pixels.
-    # Give positive edema pixels more importance.
+    # Give edema pixels more importance.
     # --------------------------------------------------------
 
     positive_weight = 5.0
@@ -308,13 +338,26 @@ def segmentation_loss(
         1.0 - epsilon
     )
 
+    # --------------------------------------------------------
+    # Weighted Binary Cross Entropy.
+    # --------------------------------------------------------
+
     weighted_bce = -(
         positive_weight
-        * y_true
-        * tf.math.log(y_pred)
+        *
+        y_true
+        *
+        tf.math.log(
+            y_pred
+        )
         +
-        (1.0 - y_true)
-        * tf.math.log(1.0 - y_pred)
+        (
+            1.0 - y_true
+        )
+        *
+        tf.math.log(
+            1.0 - y_pred
+        )
     )
 
     weighted_bce = tf.reduce_mean(
@@ -322,7 +365,7 @@ def segmentation_loss(
     )
 
     # --------------------------------------------------------
-    # Dice Loss
+    # Dice loss.
     # --------------------------------------------------------
 
     dl = dice_loss(
@@ -331,7 +374,7 @@ def segmentation_loss(
     )
 
     # --------------------------------------------------------
-    # Combined Loss
+    # Combined loss.
     # --------------------------------------------------------
 
     return (
@@ -342,7 +385,7 @@ def segmentation_loss(
 
 
 # ============================================================
-# IOU METRIC
+# IOU SCORE
 # ============================================================
 
 def iou_score(
@@ -360,13 +403,14 @@ def iou_score(
         tf.float32
     )
 
-    # Convert probabilities into
-    # binary segmentation.
-
     y_pred = tf.cast(
-        y_pred >= 0.5,
+        y_pred,
         tf.float32
     )
+
+    # --------------------------------------------------------
+    # Flatten each image.
+    # --------------------------------------------------------
 
     y_true = tf.reshape(
         y_true,
@@ -384,10 +428,18 @@ def iou_score(
         ]
     )
 
+    # --------------------------------------------------------
+    # Intersection.
+    # --------------------------------------------------------
+
     intersection = tf.reduce_sum(
         y_true * y_pred,
         axis=1
     )
+
+    # --------------------------------------------------------
+    # Union.
+    # --------------------------------------------------------
 
     union = (
         tf.reduce_sum(
@@ -402,6 +454,10 @@ def iou_score(
         -
         intersection
     )
+
+    # --------------------------------------------------------
+    # IoU.
+    # --------------------------------------------------------
 
     iou = (
         intersection
@@ -419,6 +475,50 @@ def iou_score(
 
 
 # ============================================================
+# CHECK FILES
+# ============================================================
+
+print()
+print("=" * 70)
+print("CHECKING DATA FILES")
+print("=" * 70)
+
+print()
+print(
+    "Training CSV:",
+    TRAIN_CSV
+)
+
+print(
+    "Exists:",
+    TRAIN_CSV.exists()
+)
+
+print()
+print(
+    "Validation CSV:",
+    VAL_CSV
+)
+
+print(
+    "Exists:",
+    VAL_CSV.exists()
+)
+
+if not TRAIN_CSV.exists():
+
+    raise FileNotFoundError(
+        f"Training CSV not found:\n{TRAIN_CSV}"
+    )
+
+if not VAL_CSV.exists():
+
+    raise FileNotFoundError(
+        f"Validation CSV not found:\n{VAL_CSV}"
+    )
+
+
+# ============================================================
 # LOAD TRAINING DATA
 # ============================================================
 
@@ -430,21 +530,23 @@ print("=" * 70)
 train_generator = (
     EdemaSegmentationGenerator(
         str(TRAIN_CSV),
+
         batch_size=BATCH_SIZE,
+
         shuffle=True,
+
         oversample_positive=True,
+
         positive_ratio=0.5
     )
 )
 
 print()
-print("Training CSV:")
-print(TRAIN_CSV)
-
-print()
 print(
     "Original training samples:",
-    len(train_generator.df)
+    len(
+        train_generator.df
+    )
 )
 
 print(
@@ -463,12 +565,16 @@ print(
 
 print(
     "Balanced training samples:",
-    len(train_generator.indices)
+    len(
+        train_generator.indices
+    )
 )
 
 print(
     "Training batches:",
-    len(train_generator)
+    len(
+        train_generator
+    )
 )
 
 
@@ -484,20 +590,21 @@ print("=" * 70)
 validation_generator = (
     EdemaSegmentationGenerator(
         str(VAL_CSV),
+
         batch_size=BATCH_SIZE,
+
         shuffle=False,
+
         oversample_positive=False
     )
 )
 
 print()
-print("Validation CSV:")
-print(VAL_CSV)
-
-print()
 print(
     "Validation samples:",
-    len(validation_generator.df)
+    len(
+        validation_generator.df
+    )
 )
 
 print(
@@ -516,7 +623,9 @@ print(
 
 print(
     "Validation batches:",
-    len(validation_generator)
+    len(
+        validation_generator
+    )
 )
 
 
@@ -529,118 +638,120 @@ print("=" * 70)
 print("VERIFYING TRAINING BATCH")
 print("=" * 70)
 
-# ------------------------------------------------------------
-# IMPORTANT
-# ------------------------------------------------------------
-# Batch size is currently 1.
-#
-# Therefore, train_generator[0] may contain a negative
-# CT slice with an empty edema mask.
-#
-# We search the first 100 batches until we find a
-# positive edema mask.
-# ------------------------------------------------------------
-
-positive_found = False
-
-max_check = min(
-    len(train_generator),
-    100
+train_x, train_y = (
+    train_generator[0]
 )
-
-for batch_index in range(max_check):
-
-    test_images, test_masks = (
-        train_generator[batch_index]
-    )
-
-    mask_pixels = float(
-        test_masks.sum()
-    )
-
-    print(
-        f"Checking batch {batch_index:03d} | "
-        f"Mask pixels: {mask_pixels:.0f}"
-    )
-
-    if mask_pixels > 0:
-
-        positive_found = True
-
-        print()
-        print(
-            "Positive batch found:",
-            batch_index
-        )
-
-        print()
-
-        print(
-            "Images:",
-            test_images.shape
-        )
-
-        print(
-            "Masks:",
-            test_masks.shape
-        )
-
-        print(
-            "Image dtype:",
-            test_images.dtype
-        )
-
-        print(
-            "Mask dtype:",
-            test_masks.dtype
-        )
-
-        print(
-            "Image range:",
-            float(test_images.min()),
-            "to",
-            float(test_images.max())
-        )
-
-        mask_values = tf.unique(
-            tf.reshape(
-                tf.convert_to_tensor(
-                    test_masks
-                ),
-                [-1]
-            )
-        )[0].numpy()
-
-        print(
-            "Mask values:",
-            mask_values
-        )
-
-        print(
-            "Mask pixels:",
-            mask_pixels
-        )
-
-        break
-
-
-# ------------------------------------------------------------
-# VERIFY POSITIVE MASK WAS FOUND
-# ------------------------------------------------------------
-
-if not positive_found:
-
-    raise RuntimeError(
-        "Could not find a positive edema mask "
-        "in the first 100 training batches."
-    )
-
 
 print()
+print(
+    "Input shape:",
+    train_x.shape
+)
 
 print(
-    "Training batch verification: SUCCESS"
+    "Mask shape:",
+    train_y.shape
 )
+
+print(
+    "Input dtype:",
+    train_x.dtype
+)
+
+print(
+    "Mask dtype:",
+    train_y.dtype
+)
+
+print(
+    "Input minimum:",
+    float(
+        train_x.min()
+    )
+)
+
+print(
+    "Input maximum:",
+    float(
+        train_x.max()
+    )
+)
+
+print(
+    "Mask minimum:",
+    float(
+        train_y.min()
+    )
+)
+
+print(
+    "Mask maximum:",
+    float(
+        train_y.max()
+    )
+)
+
+print(
+    "Mask pixels:",
+    int(
+        train_y.sum()
+    )
+)
+
+
+# ============================================================
+# BASIC DATA VALIDATION
+# ============================================================
+
+if train_x.shape[1:] != (
+    IMAGE_SIZE[0],
+    IMAGE_SIZE[1],
+    1
+):
+
+    raise ValueError(
+        "Unexpected training image shape: "
+        + str(train_x.shape)
+    )
+
+
+if train_y.shape[1:] != (
+    IMAGE_SIZE[0],
+    IMAGE_SIZE[1],
+    1
+):
+
+    raise ValueError(
+        "Unexpected training mask shape: "
+        + str(train_y.shape)
+    )
+
+
+if train_x.min() < 0.0 or train_x.max() > 1.0:
+
+    raise ValueError(
+        "Training CT values are outside [0,1]."
+    )
+
+
+unique_mask_values = set(
+    train_y.flatten().tolist()
+)
+
+if not unique_mask_values.issubset(
+    {0.0, 1.0}
+):
+
+    raise ValueError(
+        "Mask contains values other than 0 and 1: "
+        + str(unique_mask_values)
+    )
+
+print()
+print(
+    "Training batch verification: PASSED"
+)
+
 
 # ============================================================
 # BUILD PRETRAINED MODEL
@@ -648,12 +759,13 @@ print(
 
 print()
 print("=" * 70)
-print("BUILDING MODEL")
+print("BUILDING PRETRAINED MODEL")
 print("=" * 70)
 
 print()
 print(
-    "Using ImageNet-pretrained MobileNetV3Small encoder weights."
+    "Using ImageNet-pretrained "
+    "MobileNetV3Small encoder."
 )
 
 model = build_edema_unet(
@@ -664,6 +776,43 @@ model = build_edema_unet(
     ),
     weights="imagenet"
 )
+
+
+# ============================================================
+# FREEZE MOBILENET ENCODER
+# ============================================================
+
+print()
+print("=" * 70)
+print("FREEZING PRETRAINED ENCODER")
+print("=" * 70)
+
+encoder = model.get_layer(
+    "MobileNetV3Small_Encoder"
+)
+
+encoder.trainable = False
+
+print()
+print(
+    "Encoder:",
+    encoder.name
+)
+
+print(
+    "Encoder trainable:",
+    encoder.trainable
+)
+
+
+# ============================================================
+# MODEL INFORMATION
+# ============================================================
+
+print()
+print("=" * 70)
+print("MODEL INFORMATION")
+print("=" * 70)
 
 print()
 print(
@@ -682,8 +831,24 @@ print(
 )
 
 print(
-    "Parameters:",
+    "Total parameters:",
     model.count_params()
+)
+
+print(
+    "Trainable parameters:",
+    sum(
+        w.shape.num_elements()
+        for w in model.trainable_weights
+    )
+)
+
+print(
+    "Non-trainable parameters:",
+    sum(
+        w.shape.num_elements()
+        for w in model.non_trainable_weights
+    )
 )
 
 
@@ -711,7 +876,9 @@ model.compile(
 )
 
 print()
-print("Optimizer: Adam")
+print(
+    "Optimizer: Adam"
+)
 
 print(
     "Learning rate:",
@@ -719,7 +886,12 @@ print(
 )
 
 print(
-    "Loss: BCE + Dice Loss"
+    "Loss: Weighted BCE + Dice Loss"
+)
+
+print(
+    "Positive pixel weight:",
+    5.0
 )
 
 print(
@@ -735,9 +907,7 @@ checkpoint = (
     tf.keras.callbacks.ModelCheckpoint(
 
         filepath=str(
-            CHECKPOINT_DIR
-            /
-            "best_model.keras"
+            BEST_MODEL
         ),
 
         monitor="val_dice_coefficient",
@@ -786,41 +956,74 @@ reduce_lr = (
 
 
 # ============================================================
-# TRAINING
+# TRAINING INFORMATION
 # ============================================================
+
+print()
+print("=" * 70)
+print("TRAINING CONFIGURATION")
+print("=" * 70)
+
+print()
+print(
+    "Image size:",
+    IMAGE_SIZE
+)
+
+print(
+    "Batch size:",
+    BATCH_SIZE
+)
+
+print(
+    "Epochs:",
+    EPOCHS
+)
+
+print(
+    "Learning rate:",
+    LEARNING_RATE
+)
+
+print(
+    "Training batches:",
+    len(
+        train_generator
+    )
+)
+
+print(
+    "Validation batches:",
+    len(
+        validation_generator
+    )
+)
+
+print(
+    "GPU count:",
+    len(gpus)
+)
+
+print()
+print(
+    "Best model:",
+    BEST_MODEL
+)
+
+print(
+    "Final model:",
+    FINAL_MODEL
+)
 
 print()
 print("=" * 70)
 print("STARTING TRAINING")
 print("=" * 70)
 
-print()
-print("Epochs:")
-print(EPOCHS)
 
-print()
-print("Batch size:")
-print(BATCH_SIZE)
-
-print()
-print("Learning rate:")
-print(LEARNING_RATE)
-
-print()
-print("Training batches:")
-print(len(train_generator))
-
-print()
-print("Validation batches:")
-print(len(validation_generator))
-
-print()
-print("GPU:")
-print(gpus)
-
-print()
-print("=" * 70)
-
+# ============================================================
+# TRAIN
+# ============================================================
 
 history = model.fit(
 
@@ -862,15 +1065,38 @@ print(
     FINAL_MODEL
 )
 
+
+# ============================================================
+# SAVE TRAINING HISTORY
+# ============================================================
+
+history_data = {}
+
+for key, values in history.history.items():
+
+    history_data[key] = [
+        float(value)
+        for value in values
+    ]
+
+with open(
+    HISTORY_FILE,
+    "w"
+) as f:
+
+    json.dump(
+        history_data,
+        f,
+        indent=4
+    )
+
 print()
 print(
-    "Best checkpoint:"
+    "Training history saved:"
 )
 
 print(
-    CHECKPOINT_DIR
-    /
-    "best_model.keras"
+    HISTORY_FILE
 )
 
 
@@ -883,64 +1109,195 @@ print("=" * 70)
 print("TRAINING SUMMARY")
 print("=" * 70)
 
-if history.history:
+if "loss" in history.history:
 
-    if "loss" in history.history:
+    print()
+    print(
+        "Final training loss:",
+        history.history["loss"][-1]
+    )
 
-        print()
-        print(
-            "Final training loss:",
-            history.history["loss"][-1]
+
+if "dice_coefficient" in history.history:
+
+    print(
+        "Final training Dice:",
+        history.history[
+            "dice_coefficient"
+        ][-1]
+    )
+
+
+if "iou_score" in history.history:
+
+    print(
+        "Final training IoU:",
+        history.history[
+            "iou_score"
+        ][-1]
+    )
+
+
+if "val_loss" in history.history:
+
+    print()
+    print(
+        "Final validation loss:",
+        history.history[
+            "val_loss"
+        ][-1]
+    )
+
+
+if "val_dice_coefficient" in history.history:
+
+    print(
+        "Final validation Dice:",
+        history.history[
+            "val_dice_coefficient"
+        ][-1]
+    )
+
+
+if "val_iou_score" in history.history:
+
+    print(
+        "Final validation IoU:",
+        history.history[
+            "val_iou_score"
+        ][-1]
+    )
+
+
+# ============================================================
+# BEST VALIDATION DICE
+# ============================================================
+
+if "val_dice_coefficient" in history.history:
+
+    best_val_dice = max(
+        history.history[
+            "val_dice_coefficient"
+        ]
+    )
+
+    best_epoch = (
+        history.history[
+            "val_dice_coefficient"
+        ].index(
+            best_val_dice
         )
+        +
+        1
+    )
 
-    if "dice_coefficient" in history.history:
+    print()
+    print(
+        "Best validation Dice:",
+        best_val_dice
+    )
 
-        print(
-            "Final training Dice:",
-            history.history[
-                "dice_coefficient"
-            ][-1]
+    print(
+        "Best epoch:",
+        best_epoch
+    )
+
+
+# ============================================================
+# BEST VALIDATION IOU
+# ============================================================
+
+if "val_iou_score" in history.history:
+
+    best_val_iou = max(
+        history.history[
+            "val_iou_score"
+        ]
+    )
+
+    best_iou_epoch = (
+        history.history[
+            "val_iou_score"
+        ].index(
+            best_val_iou
         )
+        +
+        1
+    )
 
-    if "iou_score" in history.history:
+    print()
+    print(
+        "Best validation IoU:",
+        best_val_iou
+    )
 
-        print(
-            "Final training IoU:",
-            history.history[
-                "iou_score"
-            ][-1]
-        )
+    print(
+        "Best IoU epoch:",
+        best_iou_epoch
+    )
 
-    if "val_loss" in history.history:
 
-        print()
-        print(
-            "Final validation loss:",
-            history.history[
-                "val_loss"
-            ][-1]
-        )
-
-    if "val_dice_coefficient" in history.history:
-
-        print(
-            "Final validation Dice:",
-            history.history[
-                "val_dice_coefficient"
-            ][-1]
-        )
-
-    if "val_iou_score" in history.history:
-
-        print(
-            "Final validation IoU:",
-            history.history[
-                "val_iou_score"
-            ][-1]
-        )
-
+# ============================================================
+# OUTPUT FILE CHECK
+# ============================================================
 
 print()
 print("=" * 70)
-print("TRAINING COMPLETE")
+print("OUTPUT FILE CHECK")
+print("=" * 70)
+
+print()
+print(
+    "Best checkpoint exists:",
+    BEST_MODEL.exists()
+)
+
+print(
+    "Final model exists:",
+    FINAL_MODEL.exists()
+)
+
+print(
+    "History exists:",
+    HISTORY_FILE.exists()
+)
+
+
+# ============================================================
+# COMPLETE
+# ============================================================
+
+print()
+print("=" * 70)
+print("EDema SEGMENTATION TRAINING COMPLETE")
+print("=" * 70)
+
+print()
+print(
+    "Best checkpoint:"
+)
+
+print(
+    BEST_MODEL
+)
+
+print()
+print(
+    "Final model:"
+)
+
+print(
+    FINAL_MODEL
+)
+
+print()
+print(
+    "Training history:"
+)
+
+print(
+    HISTORY_FILE
+)
+
+print()
 print("=" * 70)

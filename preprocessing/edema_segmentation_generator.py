@@ -163,8 +163,10 @@ class EdemaSegmentationGenerator(
         batch_size=4,
         shuffle=True,
         oversample_positive=False,
-        positive_ratio=0.5
+        positive_ratio=0.5,
+        **kwargs
     ):
+        super().__init__(**kwargs)
 
         self.csv_path = Path(
             csv_path
