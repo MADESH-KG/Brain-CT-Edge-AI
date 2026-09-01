@@ -336,28 +336,20 @@ def build_edema_unet(
     # can change internal MobileNet layer names.
     # --------------------------------------------------------
 
-    skip112_layer = find_feature_layer(
-        encoder,
-        112,
-        112
+    skip112_layer = encoder.get_layer(
+        "activation"
     )
 
-    skip56_layer = find_feature_layer(
-        encoder,
-        56,
-        56
+    skip56_layer = encoder.get_layer(
+        "expanded_conv_project_bn"
     )
 
-    skip28_layer = find_feature_layer(
-        encoder,
-        28,
-        28
+    skip28_layer = encoder.get_layer(
+        "expanded_conv_2_add"
     )
 
-    skip14_layer = find_feature_layer(
-        encoder,
-        14,
-        14
+    skip14_layer = encoder.get_layer(
+        "expanded_conv_7_add"
     )
 
     # --------------------------------------------------------
@@ -512,8 +504,8 @@ def build_edema_unet(
     outputs = layers.Conv2D(
         1,
         kernel_size=1,
-        activation="sigmoid",
-        name="edema_probability"
+        activation=None,
+        name="edema_logits"
     )(x)
 
     # --------------------------------------------------------
