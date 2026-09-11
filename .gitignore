@@ -43,3 +43,7 @@ Thumbs.db
 
 # Temporary files
 0
+
+# Deployment demo outputs
+deployment/demo_outputs/
+results/inference/

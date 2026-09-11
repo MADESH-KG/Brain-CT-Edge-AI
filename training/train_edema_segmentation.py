@@ -3,16 +3,20 @@ Train MobileNetV3Small + U-Net for Brain CT edema segmentation.
 
 Input:
     224 x 224 grayscale CT slices
+    Pixel values: [0, 1]
 
 Output:
-    224 x 224 binary edema probability mask
+    224 x 224 raw edema logits
+
+During inference:
+    probability = sigmoid(logit)
 
 Training strategy:
     - ImageNet-pretrained MobileNetV3Small encoder
-    - Frozen pretrained encoder
+    - Fine-tunable encoder
     - U-Net style decoder
     - Positive-slice oversampling
-    - Weighted BCE + Dice loss
+    - Weighted BCE with logits + Dice loss
     - Dice + IoU metrics
     - Best-model checkpointing
     - Early stopping
@@ -20,7 +24,6 @@ Training strategy:
     - Final model saving
     - Training history saving
 """
-
 
 # ============================================================
 # IMPORTS
@@ -30,7 +33,6 @@ import os
 import sys
 import json
 from pathlib import Path
-
 
 # ============================================================
 # PROJECT ROOT
@@ -45,12 +47,10 @@ PROJECT_ROOT = Path(
 )
 
 if str(PROJECT_ROOT) not in sys.path:
-
     sys.path.insert(
         0,
         str(PROJECT_ROOT)
     )
-
 
 # ============================================================
 # ENVIRONMENT
@@ -62,18 +62,14 @@ os.environ["TF_XLA_FLAGS"] = (
     "--tf_xla_auto_jit=0"
 )
 
-
 # ============================================================
 # TENSORFLOW
 # ============================================================
 
 import tensorflow as tf
 
-
 # Disable automatic XLA JIT.
-
 tf.config.optimizer.set_jit(False)
-
 
 # ============================================================
 # GPU CONFIGURATION
@@ -84,9 +80,7 @@ print("=" * 70)
 print("TENSORFLOW / GPU INFORMATION")
 print("=" * 70)
 
-gpus = tf.config.list_physical_devices(
-    "GPU"
-)
+gpus = tf.config.list_physical_devices("GPU")
 
 print(
     "GPUs detected:",
@@ -114,7 +108,6 @@ for gpu in gpus:
             e
         )
 
-
 # ============================================================
 # PROJECT IMPORTS
 # ============================================================
@@ -126,7 +119,6 @@ from preprocessing.edema_segmentation_generator import (
 from models.edema_unet import (
     build_edema_unet
 )
-
 
 # ============================================================
 # CONFIGURATION
@@ -143,6 +135,7 @@ EPOCHS = 20
 
 LEARNING_RATE = 1e-4
 
+POSITIVE_WEIGHT = 5.0
 
 # ============================================================
 # DATA PATHS
@@ -160,7 +153,6 @@ VAL_CSV = (
     "dataset/edema_processed/validation.csv"
 )
 
-
 # ============================================================
 # OUTPUT PATHS
 # ============================================================
@@ -175,7 +167,6 @@ CHECKPOINT_DIR.mkdir(
     parents=True,
     exist_ok=True
 )
-
 
 BEST_MODEL = (
     CHECKPOINT_DIR
@@ -195,7 +186,6 @@ HISTORY_FILE = (
     "training_history.json"
 )
 
-
 # ============================================================
 # DICE COEFFICIENT
 # ============================================================
@@ -204,6 +194,18 @@ def dice_coefficient(
     y_true,
     y_pred
 ):
+    """
+    Soft Dice coefficient.
+
+    y_true:
+        Binary ground-truth mask.
+
+    y_pred:
+        Raw logits from the model.
+
+    The logits are converted to probabilities before
+    calculating Dice.
+    """
 
     smooth = tf.constant(
         1e-6,
@@ -220,9 +222,9 @@ def dice_coefficient(
         tf.float32
     )
 
-    # --------------------------------------------------------
-    # Flatten each image separately.
-    # --------------------------------------------------------
+    probabilities = tf.nn.sigmoid(
+        y_pred
+    )
 
     y_true = tf.reshape(
         y_true,
@@ -232,26 +234,18 @@ def dice_coefficient(
         ]
     )
 
-    y_pred = tf.reshape(
-        y_pred,
+    probabilities = tf.reshape(
+        probabilities,
         [
-            tf.shape(y_pred)[0],
+            tf.shape(probabilities)[0],
             -1
         ]
     )
 
-    # --------------------------------------------------------
-    # Intersection.
-    # --------------------------------------------------------
-
     intersection = tf.reduce_sum(
-        y_true * y_pred,
+        y_true * probabilities,
         axis=1
     )
-
-    # --------------------------------------------------------
-    # Denominator.
-    # --------------------------------------------------------
 
     denominator = (
         tf.reduce_sum(
@@ -260,14 +254,10 @@ def dice_coefficient(
         )
         +
         tf.reduce_sum(
-            y_pred,
+            probabilities,
             axis=1
         )
     )
-
-    # --------------------------------------------------------
-    # Dice.
-    # --------------------------------------------------------
 
     dice = (
         2.0 * intersection
@@ -283,107 +273,6 @@ def dice_coefficient(
         dice
     )
 
-
-# ============================================================
-# DICE LOSS
-# ============================================================
-
-def dice_loss(
-    y_true,
-    y_pred
-):
-
-    return (
-        1.0
-        -
-        dice_coefficient(
-            y_true,
-            y_pred
-        )
-    )
-
-
-# ============================================================
-# WEIGHTED BCE + DICE LOSS
-# ============================================================
-
-def segmentation_loss(
-    y_true,
-    y_pred
-):
-
-    y_true = tf.cast(
-        y_true,
-        tf.float32
-    )
-
-    y_pred = tf.cast(
-        y_pred,
-        tf.float32
-    )
-
-    # --------------------------------------------------------
-    # Positive edema pixels are relatively rare.
-    #
-    # Give edema pixels more importance.
-    # --------------------------------------------------------
-
-    positive_weight = 5.0
-
-    epsilon = tf.keras.backend.epsilon()
-
-    y_pred = tf.clip_by_value(
-        y_pred,
-        epsilon,
-        1.0 - epsilon
-    )
-
-    # --------------------------------------------------------
-    # Weighted Binary Cross Entropy.
-    # --------------------------------------------------------
-
-    weighted_bce = -(
-        positive_weight
-        *
-        y_true
-        *
-        tf.math.log(
-            y_pred
-        )
-        +
-        (
-            1.0 - y_true
-        )
-        *
-        tf.math.log(
-            1.0 - y_pred
-        )
-    )
-
-    weighted_bce = tf.reduce_mean(
-        weighted_bce
-    )
-
-    # --------------------------------------------------------
-    # Dice loss.
-    # --------------------------------------------------------
-
-    dl = dice_loss(
-        y_true,
-        y_pred
-    )
-
-    # --------------------------------------------------------
-    # Combined loss.
-    # --------------------------------------------------------
-
-    return (
-        weighted_bce
-        +
-        dl
-    )
-
-
 # ============================================================
 # IOU SCORE
 # ============================================================
@@ -392,6 +281,12 @@ def iou_score(
     y_true,
     y_pred
 ):
+    """
+    Soft IoU score.
+
+    y_pred contains raw logits and is converted to
+    probabilities using sigmoid.
+    """
 
     smooth = tf.constant(
         1e-6,
@@ -408,9 +303,9 @@ def iou_score(
         tf.float32
     )
 
-    # --------------------------------------------------------
-    # Flatten each image.
-    # --------------------------------------------------------
+    probabilities = tf.nn.sigmoid(
+        y_pred
+    )
 
     y_true = tf.reshape(
         y_true,
@@ -420,26 +315,18 @@ def iou_score(
         ]
     )
 
-    y_pred = tf.reshape(
-        y_pred,
+    probabilities = tf.reshape(
+        probabilities,
         [
-            tf.shape(y_pred)[0],
+            tf.shape(probabilities)[0],
             -1
         ]
     )
 
-    # --------------------------------------------------------
-    # Intersection.
-    # --------------------------------------------------------
-
     intersection = tf.reduce_sum(
-        y_true * y_pred,
+        y_true * probabilities,
         axis=1
     )
-
-    # --------------------------------------------------------
-    # Union.
-    # --------------------------------------------------------
 
     union = (
         tf.reduce_sum(
@@ -448,16 +335,12 @@ def iou_score(
         )
         +
         tf.reduce_sum(
-            y_pred,
+            probabilities,
             axis=1
         )
         -
         intersection
     )
-
-    # --------------------------------------------------------
-    # IoU.
-    # --------------------------------------------------------
 
     iou = (
         intersection
@@ -473,9 +356,134 @@ def iou_score(
         iou
     )
 
+# ============================================================
+# SEGMENTATION LOSS
+# ============================================================
+
+def segmentation_loss(
+    y_true,
+    y_pred
+):
+    """
+    Weighted BCE with logits + Dice loss.
+
+    IMPORTANT:
+        y_pred is RAW LOGITS.
+
+    We therefore use:
+        tf.nn.sigmoid_cross_entropy_with_logits()
+
+    instead of applying log() manually.
+    """
+
+    y_true = tf.cast(
+        y_true,
+        tf.float32
+    )
+
+    y_pred = tf.cast(
+        y_pred,
+        tf.float32
+    )
+
+    # --------------------------------------------------------
+    # Pixel weighting
+    # --------------------------------------------------------
+
+    weights = (
+        1.0
+        +
+        (
+            POSITIVE_WEIGHT - 1.0
+        )
+        *
+        y_true
+    )
+
+    # --------------------------------------------------------
+    # Binary cross entropy directly from logits
+    # --------------------------------------------------------
+
+    bce = tf.nn.sigmoid_cross_entropy_with_logits(
+        labels=y_true,
+        logits=y_pred
+    )
+
+    weighted_bce = tf.reduce_mean(
+        weights * bce
+    )
+
+    # --------------------------------------------------------
+    # Dice
+    # --------------------------------------------------------
+
+    probabilities = tf.nn.sigmoid(
+        y_pred
+    )
+
+    smooth = 1e-6
+
+    y_true_flat = tf.reshape(
+        y_true,
+        [
+            tf.shape(y_true)[0],
+            -1
+        ]
+    )
+
+    probability_flat = tf.reshape(
+        probabilities,
+        [
+            tf.shape(probabilities)[0],
+            -1
+        ]
+    )
+
+    intersection = tf.reduce_sum(
+        y_true_flat * probability_flat,
+        axis=1
+    )
+
+    denominator = (
+        tf.reduce_sum(
+            y_true_flat,
+            axis=1
+        )
+        +
+        tf.reduce_sum(
+            probability_flat,
+            axis=1
+        )
+    )
+
+    dice = (
+        2.0 * intersection
+        +
+        smooth
+    ) / (
+        denominator
+        +
+        smooth
+    )
+
+    dice_loss_value = (
+        1.0
+        -
+        tf.reduce_mean(dice)
+    )
+
+    # --------------------------------------------------------
+    # Combined loss
+    # --------------------------------------------------------
+
+    return (
+        weighted_bce
+        +
+        dice_loss_value
+    )
 
 # ============================================================
-# CHECK FILES
+# CHECK DATA FILES
 # ============================================================
 
 print()
@@ -516,7 +524,6 @@ if not VAL_CSV.exists():
     raise FileNotFoundError(
         f"Validation CSV not found:\n{VAL_CSV}"
     )
-
 
 # ============================================================
 # LOAD TRAINING DATA
@@ -577,7 +584,6 @@ print(
     )
 )
 
-
 # ============================================================
 # LOAD VALIDATION DATA
 # ============================================================
@@ -627,7 +633,6 @@ print(
         validation_generator
     )
 )
-
 
 # ============================================================
 # VERIFY TRAINING BATCH
@@ -698,7 +703,6 @@ print(
     )
 )
 
-
 # ============================================================
 # BASIC DATA VALIDATION
 # ============================================================
@@ -711,9 +715,9 @@ if train_x.shape[1:] != (
 
     raise ValueError(
         "Unexpected training image shape: "
-        + str(train_x.shape)
+        +
+        str(train_x.shape)
     )
-
 
 if train_y.shape[1:] != (
     IMAGE_SIZE[0],
@@ -723,16 +727,15 @@ if train_y.shape[1:] != (
 
     raise ValueError(
         "Unexpected training mask shape: "
-        + str(train_y.shape)
+        +
+        str(train_y.shape)
     )
-
 
 if train_x.min() < 0.0 or train_x.max() > 1.0:
 
     raise ValueError(
         "Training CT values are outside [0,1]."
     )
-
 
 unique_mask_values = set(
     train_y.flatten().tolist()
@@ -744,7 +747,8 @@ if not unique_mask_values.issubset(
 
     raise ValueError(
         "Mask contains values other than 0 and 1: "
-        + str(unique_mask_values)
+        +
+        str(unique_mask_values)
     )
 
 print()
@@ -752,9 +756,8 @@ print(
     "Training batch verification: PASSED"
 )
 
-
 # ============================================================
-# BUILD PRETRAINED MODEL
+# BUILD MODEL
 # ============================================================
 
 print()
@@ -777,21 +780,20 @@ model = build_edema_unet(
     weights="imagenet"
 )
 
-
 # ============================================================
-# FREEZE MOBILENET ENCODER
+# FINE-TUNE MOBILENET ENCODER
 # ============================================================
 
 print()
 print("=" * 70)
-print("FREEZING PRETRAINED ENCODER")
+print("FINE-TUNING PRETRAINED ENCODER")
 print("=" * 70)
 
 encoder = model.get_layer(
     "MobileNetV3Small_Encoder"
 )
 
-encoder.trainable = False
+encoder.trainable = True
 
 print()
 print(
@@ -803,7 +805,6 @@ print(
     "Encoder trainable:",
     encoder.trainable
 )
-
 
 # ============================================================
 # MODEL INFORMATION
@@ -851,7 +852,6 @@ print(
     )
 )
 
-
 # ============================================================
 # COMPILE MODEL
 # ============================================================
@@ -886,18 +886,17 @@ print(
 )
 
 print(
-    "Loss: Weighted BCE + Dice Loss"
+    "Loss: Weighted BCE with logits + Dice"
 )
 
 print(
     "Positive pixel weight:",
-    5.0
+    POSITIVE_WEIGHT
 )
 
 print(
     "Metrics: Dice + IoU"
 )
-
 
 # ============================================================
 # CALLBACKS
@@ -920,7 +919,6 @@ checkpoint = (
     )
 )
 
-
 early_stopping = (
     tf.keras.callbacks.EarlyStopping(
 
@@ -935,7 +933,6 @@ early_stopping = (
         verbose=1
     )
 )
-
 
 reduce_lr = (
     tf.keras.callbacks.ReduceLROnPlateau(
@@ -953,7 +950,6 @@ reduce_lr = (
         verbose=1
     )
 )
-
 
 # ============================================================
 # TRAINING INFORMATION
@@ -983,6 +979,11 @@ print(
 print(
     "Learning rate:",
     LEARNING_RATE
+)
+
+print(
+    "Positive pixel weight:",
+    POSITIVE_WEIGHT
 )
 
 print(
@@ -1020,7 +1021,6 @@ print("=" * 70)
 print("STARTING TRAINING")
 print("=" * 70)
 
-
 # ============================================================
 # TRAIN
 # ============================================================
@@ -1041,7 +1041,6 @@ history = model.fit(
 
     verbose=1
 )
-
 
 # ============================================================
 # SAVE FINAL MODEL
@@ -1064,7 +1063,6 @@ print(
 print(
     FINAL_MODEL
 )
-
 
 # ============================================================
 # SAVE TRAINING HISTORY
@@ -1099,7 +1097,6 @@ print(
     HISTORY_FILE
 )
 
-
 # ============================================================
 # TRAINING SUMMARY
 # ============================================================
@@ -1117,7 +1114,6 @@ if "loss" in history.history:
         history.history["loss"][-1]
     )
 
-
 if "dice_coefficient" in history.history:
 
     print(
@@ -1127,7 +1123,6 @@ if "dice_coefficient" in history.history:
         ][-1]
     )
 
-
 if "iou_score" in history.history:
 
     print(
@@ -1136,7 +1131,6 @@ if "iou_score" in history.history:
             "iou_score"
         ][-1]
     )
-
 
 if "val_loss" in history.history:
 
@@ -1148,7 +1142,6 @@ if "val_loss" in history.history:
         ][-1]
     )
 
-
 if "val_dice_coefficient" in history.history:
 
     print(
@@ -1158,7 +1151,6 @@ if "val_dice_coefficient" in history.history:
         ][-1]
     )
 
-
 if "val_iou_score" in history.history:
 
     print(
@@ -1167,7 +1159,6 @@ if "val_iou_score" in history.history:
             "val_iou_score"
         ][-1]
     )
-
 
 # ============================================================
 # BEST VALIDATION DICE
@@ -1202,7 +1193,6 @@ if "val_dice_coefficient" in history.history:
         best_epoch
     )
 
-
 # ============================================================
 # BEST VALIDATION IOU
 # ============================================================
@@ -1236,7 +1226,6 @@ if "val_iou_score" in history.history:
         best_iou_epoch
     )
 
-
 # ============================================================
 # OUTPUT FILE CHECK
 # ============================================================
@@ -1262,14 +1251,13 @@ print(
     HISTORY_FILE.exists()
 )
 
-
 # ============================================================
 # COMPLETE
 # ============================================================
 
 print()
 print("=" * 70)
-print("EDema SEGMENTATION TRAINING COMPLETE")
+print("EDEMA SEGMENTATION TRAINING COMPLETE")
 print("=" * 70)
 
 print()

@@ -109,14 +109,18 @@ mask = np.squeeze(y_true)
 print()
 print("Running prediction...")
 
-prediction = model.predict(
+logits = model.predict(
     x,
     verbose=0
 )
 
-prediction = np.squeeze(
-    prediction
+logits = np.squeeze(
+    logits
 )
+
+prediction = tf.nn.sigmoid(
+    logits
+).numpy()
 
 
 # ============================================================

@@ -336,8 +336,14 @@ def build_edema_unet(
     # can change internal MobileNet layer names.
     # --------------------------------------------------------
 
-    skip112_layer = encoder.get_layer(
-        "activation"
+    # Select the 112x112x16 feature dynamically.
+    # MobileNetV3 may rename this internal layer when
+    # another encoder instance is created.
+    skip112_layer = find_feature_layer(
+        encoder,
+        height=112,
+        width=112,
+        channels=16
     )
 
     skip56_layer = encoder.get_layer(
@@ -410,85 +416,234 @@ def build_edema_unet(
     # 7 x 7 x 256
     # --------------------------------------------------------
 
-    x = conv_block(
-        x,
-        256,
-        "bottleneck"
-    )
+    # --------------------------------------------------------
+    # BOTTLENECK
+    # --------------------------------------------------------
+
+    x = layers.Conv2D(
+        128,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="bottleneck_conv1"
+    )(x)
+
+    x = layers.ReLU(
+        name="bottleneck_relu1"
+    )(x)
+
+    x = layers.Conv2D(
+        128,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="bottleneck_conv2"
+    )(x)
+
+    x = layers.ReLU(
+        name="bottleneck_relu2"
+    )(x)
 
     # --------------------------------------------------------
     # DECODER 1
-    #
     # 7 → 14
     # --------------------------------------------------------
 
-    x = decoder_block(
-        x,
-        skip14,
-        128,
-        "decoder14"
-    )
+    x = layers.Conv2DTranspose(
+        64,
+        2,
+        strides=2,
+        padding="same",
+        name="decoder14_up"
+    )(x)
+
+    x = layers.Concatenate(
+        name="decoder14_concat"
+    )([x, skip14])
+
+    x = layers.Conv2D(
+        64,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder14_conv1"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder14_relu1"
+    )(x)
+
+    x = layers.Conv2D(
+        64,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder14_conv2"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder14_relu2"
+    )(x)
 
     # --------------------------------------------------------
     # DECODER 2
-    #
     # 14 → 28
     # --------------------------------------------------------
 
-    x = decoder_block(
-        x,
-        skip28,
-        64,
-        "decoder28"
-    )
+    x = layers.Conv2DTranspose(
+        48,
+        2,
+        strides=2,
+        padding="same",
+        name="decoder28_up"
+    )(x)
+
+    x = layers.Concatenate(
+        name="decoder28_concat"
+    )([x, skip28])
+
+    x = layers.Conv2D(
+        48,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder28_conv1"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder28_relu1"
+    )(x)
+
+    x = layers.Conv2D(
+        48,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder28_conv2"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder28_relu2"
+    )(x)
 
     # --------------------------------------------------------
     # DECODER 3
-    #
     # 28 → 56
     # --------------------------------------------------------
 
-    x = decoder_block(
-        x,
-        skip56,
+    x = layers.Conv2DTranspose(
         32,
-        "decoder56"
-    )
+        2,
+        strides=2,
+        padding="same",
+        name="decoder56_up"
+    )(x)
+
+    x = layers.Concatenate(
+        name="decoder56_concat"
+    )([x, skip56])
+
+    x = layers.Conv2D(
+        32,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder56_conv1"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder56_relu1"
+    )(x)
+
+    x = layers.Conv2D(
+        32,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder56_conv2"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder56_relu2"
+    )(x)
 
     # --------------------------------------------------------
     # DECODER 4
-    #
     # 56 → 112
     # --------------------------------------------------------
 
-    x = decoder_block(
-        x,
-        skip112,
+    x = layers.Conv2DTranspose(
         16,
-        "decoder112"
-    )
+        2,
+        strides=2,
+        padding="same",
+        name="decoder112_up"
+    )(x)
+
+    x = layers.Concatenate(
+        name="decoder112_concat"
+    )([x, skip112])
+
+    x = layers.Conv2D(
+        16,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder112_conv1"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder112_relu1"
+    )(x)
+
+    x = layers.Conv2D(
+        16,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder112_conv2"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder112_relu2"
+    )(x)
 
     # --------------------------------------------------------
     # FINAL UPSAMPLING
-    #
     # 112 → 224
-    #
-    # There is no 224x224 MobileNet skip connection.
     # --------------------------------------------------------
 
     x = layers.Conv2DTranspose(
         8,
-        kernel_size=2,
+        2,
         strides=2,
         padding="same",
         name="decoder224_up"
     )(x)
 
-    x = conv_block(
-        x,
+    x = layers.Conv2D(
         8,
-        "decoder224"
-    )
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder224_conv1"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder224_relu1"
+    )(x)
+
+    x = layers.Conv2D(
+        8,
+        3,
+        padding="same",
+        kernel_initializer="he_normal",
+        name="decoder224_conv2"
+    )(x)
+
+    x = layers.ReLU(
+        name="decoder224_relu2"
+    )(x)
 
     # --------------------------------------------------------
     # OUTPUT
