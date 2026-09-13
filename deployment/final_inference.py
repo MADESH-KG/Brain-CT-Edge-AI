@@ -142,7 +142,10 @@ def looks_like_ct_image(jpg_path, saturation_threshold=15.0):
     Returns False for typical color photos (most non-medical images).
     This is a heuristic, not a medical validator.
     """
-    img = Image.open(jpg_path).convert("RGB")
+    try:
+        img = Image.open(jpg_path).convert("RGB")
+    except Exception as e:
+        raise ValueError(f"Could not read this file as an image: {e}")
     arr = np.asarray(img, dtype=np.float32)
     r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
     max_c = np.maximum(np.maximum(r, g), b)
