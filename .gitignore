@@ -47,3 +47,10 @@ Thumbs.db
 # Deployment demo outputs
 deployment/demo_outputs/
 results/inference/
+deployment/demo_uploads/
+deployment/demo_outputs/
+models/checkpoints/
+venv/
+brainct-venv/
+*.pyc
+__pycache__/

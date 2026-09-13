@@ -136,9 +136,27 @@ def preprocess_edema_jpg(jpg_path):
 
     return image.astype(np.float32)
 
+def looks_like_ct_image(jpg_path, saturation_threshold=15.0):
+    """
+    Lightweight sanity check: real CT slices are near-grayscale.
+    Returns False for typical color photos (most non-medical images).
+    This is a heuristic, not a medical validator.
+    """
+    img = Image.open(jpg_path).convert("RGB")
+    arr = np.asarray(img, dtype=np.float32)
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+    max_c = np.maximum(np.maximum(r, g), b)
+    min_c = np.minimum(np.minimum(r, g), b)
+    avg_saturation = float(np.mean(max_c - min_c))
+    return avg_saturation < saturation_threshold
 
 def run_edema_inference(jpg_path):
     """Run the final Float32 edema segmentation model on a compatible JPG."""
+    if not looks_like_ct_image(jpg_path):
+        raise ValueError(
+            "This file does not appear to be a grayscale CT image. "
+            "The edema model only accepts compatible brain CT slices."
+        )
     image = preprocess_edema_jpg(jpg_path)
 
     logits = run_interpreter(EDEMA_TFLITE, image)[0, :, :, 0]
