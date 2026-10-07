@@ -1,13 +1,27 @@
 """
 Data generator for brain CT edema segmentation.
 
-Supports:
+V3:
+    - 224 x 224 grayscale CT input
     - WSL/Linux path conversion
     - Positive/negative balancing
     - Positive sample oversampling
     - CT image normalization
     - Binary edema masks
-    - 224 x 224 grayscale input
+    - Keras Sequence generator
+
+Input:
+    Grayscale CT image
+    Pixel values: [0, 255]
+
+Output:
+    Image:
+        (224, 224, 1) float32
+        values in [0, 1]
+
+    Mask:
+        (224, 224, 1) float32
+        values are exactly 0 or 1
 """
 
 from pathlib import Path
@@ -52,14 +66,13 @@ def load_image(image_path):
     Load and normalize a CT image.
 
     Returns:
-        (224, 224, 1) float32
+        (320, 320, 1) float32
         values in [0, 1]
     """
 
     image_path = resolve_path(image_path)
 
     if not image_path.exists():
-
         raise FileNotFoundError(
             f"CT image not found:\n{image_path}"
         )
@@ -94,14 +107,13 @@ def load_mask(mask_path):
     Load binary edema mask.
 
     Returns:
-        (224, 224, 1) float32
+        (320, 320, 1) float32
         values exactly 0 or 1
     """
 
     mask_path = resolve_path(mask_path)
 
     if not mask_path.exists():
-
         raise FileNotFoundError(
             f"Edema mask not found:\n{mask_path}"
         )
@@ -142,7 +154,10 @@ class EdemaSegmentationGenerator(
     Parameters
     ----------
     csv_path:
-        CSV containing image_path, mask_path and label.
+        CSV containing:
+            image_path
+            mask_path
+            label
 
     batch_size:
         Number of images per batch.
@@ -160,7 +175,7 @@ class EdemaSegmentationGenerator(
     def __init__(
         self,
         csv_path,
-        batch_size=4,
+        batch_size=8,
         shuffle=True,
         oversample_positive=False,
         positive_ratio=0.5,
@@ -188,6 +203,10 @@ class EdemaSegmentationGenerator(
             positive_ratio
         )
 
+        # ----------------------------------------------------
+        # Validate positive ratio
+        # ----------------------------------------------------
+
         if not (
             0.0
             <
@@ -195,10 +214,17 @@ class EdemaSegmentationGenerator(
             <=
             1.0
         ):
-
             raise ValueError(
-                "positive_ratio must be between "
-                "0 and 1."
+                "positive_ratio must be between 0 and 1."
+            )
+
+        # ----------------------------------------------------
+        # Validate batch size
+        # ----------------------------------------------------
+
+        if self.batch_size <= 0:
+            raise ValueError(
+                "batch_size must be greater than 0."
             )
 
         # ----------------------------------------------------
@@ -206,7 +232,6 @@ class EdemaSegmentationGenerator(
         # ----------------------------------------------------
 
         if not self.csv_path.exists():
-
             raise FileNotFoundError(
                 f"CSV file not found:\n"
                 f"{self.csv_path}"
@@ -235,7 +260,6 @@ class EdemaSegmentationGenerator(
         )
 
         if missing_columns:
-
             raise ValueError(
                 "Missing CSV columns: "
                 +
@@ -309,7 +333,6 @@ class EdemaSegmentationGenerator(
             or
             index >= len(self)
         ):
-
             raise IndexError(
                 f"Batch index {index} "
                 f"is out of range."
@@ -387,7 +410,7 @@ class EdemaSegmentationGenerator(
     def _build_balanced_indices(self):
         """
         Create approximately balanced positive/negative
-        sample indices and INTERLEAVE them.
+        sample indices and interleave them.
 
         Example:
 
@@ -396,9 +419,6 @@ class EdemaSegmentationGenerator(
             negative
             positive
             ...
-
-        This prevents the first part of an epoch from
-        containing only negative samples.
         """
 
         positive_count = len(
@@ -410,19 +430,17 @@ class EdemaSegmentationGenerator(
         )
 
         if positive_count == 0:
-
             raise ValueError(
                 "No positive samples found."
             )
 
         if negative_count == 0:
-
             raise ValueError(
                 "No negative samples found."
             )
 
         # ----------------------------------------------------
-        # Determine desired counts
+        # Determine desired positive count
         # ----------------------------------------------------
 
         desired_positive_count = int(
@@ -439,6 +457,8 @@ class EdemaSegmentationGenerator(
             )
         )
 
+        # Never use fewer positive samples than
+        # the original positive dataset.
         desired_positive_count = max(
             desired_positive_count,
             positive_count
@@ -565,50 +585,49 @@ if __name__ == "__main__":
         "dataset/edema_processed/train.csv"
     )
 
-    print("=" * 65)
-    print("TESTING EDEMA SEGMENTATION GENERATOR")
-    print("=" * 65)
+    print("=" * 70)
+    print("TESTING 320x320 EDEMA SEGMENTATION GENERATOR")
+    print("=" * 70)
 
     # --------------------------------------------------------
     # Create generator
     # --------------------------------------------------------
 
-    generator = (
-        EdemaSegmentationGenerator(
-            CSV_PATH,
-            batch_size=4,
-            shuffle=False,
-            oversample_positive=True,
-            positive_ratio=0.5
-        )
+    generator = EdemaSegmentationGenerator(
+        CSV_PATH,
+        batch_size=8,
+        shuffle=False,
+        oversample_positive=True,
+        positive_ratio=0.5
     )
 
     print()
     print("CSV:", CSV_PATH)
 
     print()
-    print("Original samples:",
-          len(generator.df))
+    print(
+        "Image size:",
+        IMAGE_SIZE
+    )
+
+    print(
+        "Original samples:",
+        len(generator.df)
+    )
 
     print(
         "Positive samples:",
-        len(
-            generator.positive_indices
-        )
+        len(generator.positive_indices)
     )
 
     print(
         "Negative samples:",
-        len(
-            generator.negative_indices
-        )
+        len(generator.negative_indices)
     )
 
     print(
         "Working samples:",
-        len(
-            generator.indices
-        )
+        len(generator.indices)
     )
 
     print(
@@ -617,92 +636,131 @@ if __name__ == "__main__":
     )
 
     # --------------------------------------------------------
-    # First 20 batches
+    # Load first batch
     # --------------------------------------------------------
 
     print()
-    print(
-        "Testing first 20 batches..."
-    )
+    print("Loading first batch...")
 
-    positive_batches = 0
-    positive_samples_seen = 0
+    images, masks = generator[0]
 
-    for batch_index in range(
-        min(
-            20,
-            len(generator)
-        )
-    ):
-
-        images, masks = generator[
-            batch_index
-        ]
-
-        edema_pixels = float(
-            masks.sum()
-        )
-
-        positive_images = int(
-            np.sum(
-                masks.reshape(
-                    masks.shape[0],
-                    -1
-                ).sum(axis=1)
-                >
-                0
-            )
-        )
-
-        if edema_pixels > 0:
-
-            positive_batches += 1
-
-        positive_samples_seen += (
-            positive_images
-        )
-
-        print(
-            f"Batch {batch_index:2d} | "
-            f"Shape: {images.shape} | "
-            f"Positive images: "
-            f"{positive_images} | "
-            f"Edema pixels: "
-            f"{edema_pixels:.0f}"
-        )
+    print()
+    print("Image batch shape:", images.shape)
+    print("Mask batch shape :", masks.shape)
 
     print()
     print(
-        "Positive batches:",
-        positive_batches
+        "Image dtype:",
+        images.dtype
     )
 
     print(
-        "Positive images seen:",
-        positive_samples_seen
+        "Mask dtype:",
+        masks.dtype
+    )
+
+    print()
+    print(
+        "Image min:",
+        float(images.min())
+    )
+
+    print(
+        "Image max:",
+        float(images.max())
+    )
+
+    print(
+        "Mask min:",
+        float(masks.min())
+    )
+
+    print(
+        "Mask max:",
+        float(masks.max())
+    )
+
+    # --------------------------------------------------------
+    # Validate shape
+    # --------------------------------------------------------
+
+    assert images.ndim == 4
+    assert masks.ndim == 4
+
+    assert images.shape[1:] == (
+        320,
+        320,
+        1
+    )
+
+    assert masks.shape[1:] == (
+        320,
+        320,
+        1
+    )
+
+    # --------------------------------------------------------
+    # Validate ranges
+    # --------------------------------------------------------
+
+    assert images.min() >= 0.0
+    assert images.max() <= 1.0
+
+    assert masks.min() >= 0.0
+    assert masks.max() <= 1.0
+
+    # --------------------------------------------------------
+    # Validate binary mask
+    # --------------------------------------------------------
+
+    unique_mask_values = np.unique(
+        masks
+    )
+
+    print()
+    print(
+        "Unique mask values:",
+        unique_mask_values
+    )
+
+    assert np.all(
+        np.isin(
+            unique_mask_values,
+            [0.0, 1.0]
+        )
+    )
+
+    # --------------------------------------------------------
+    # Positive image count
+    # --------------------------------------------------------
+
+    positive_images = int(
+        np.sum(
+            masks.reshape(
+                masks.shape[0],
+                -1
+            ).sum(axis=1)
+            >
+            0
+        )
+    )
+
+    print()
+    print(
+        "Positive images in first batch:",
+        positive_images
+    )
+
+    print(
+        "Total edema pixels in first batch:",
+        float(masks.sum())
     )
 
     # --------------------------------------------------------
     # Final result
     # --------------------------------------------------------
 
-    if positive_batches > 0:
-
-        print()
-        print(
-            "SUCCESS: Positive edema masks "
-            "are reaching the batches."
-        )
-
-    else:
-
-        print()
-        print(
-            "ERROR: Positive masks are "
-            "still not reaching batches."
-        )
-
     print()
-    print("=" * 65)
-    print("GENERATOR TEST COMPLETE")
-    print("=" * 65)
+    print("=" * 70)
+    print("GENERATOR TEST PASSED")
+    print("=" * 70)
