@@ -1,0 +1,57 @@
+{
+  "verified_date": "2026-10-25",
+  "device": "Raspberry Pi 3 Model B",
+  "change": "Result-first UI, clear candidate labels, readable text and JSON reports",
+  "analysis_version": 4,
+  "ui_sha256": "b90d04d2adf8b6a57aa8bba40e5f693014b094c942c905bcb544a49b4aa1c80f",
+  "reporting_sha256": "83cc63bb1b28a496160d4175db06b136a8d479ad2f3a2dc77837223e7b409ebc",
+  "model_weights_changed": false,
+  "model_decision_rules_changed": false,
+  "pc_regression_tests_passed": 39,
+  "pi_staging_regression_tests_passed": 24,
+  "pi_staging_four_model_cli_complete": true,
+  "pi_staging_text_report_saved": true,
+  "pi_staging_ui_app_test_exceptions": 0,
+  "active_pi_manifest_checksums": "passed",
+  "active_service": "brainct-ai.service",
+  "service_enabled_and_healthy_after_update": true,
+  "autostart_configuration_changed": false,
+  "live_pi_browser_checks": [
+    {
+      "sample": "0005_14.jpg",
+      "summary": {
+        "label": "Review required - Edema region(s) flagged",
+        "flagged_findings": [
+          "Edema"
+        ],
+        "normal_pattern": false,
+        "status": "complete",
+        "needs_review": true,
+        "reason": "Edema is checked independently. Stroke findings require the classifier-selected type and a matching above-threshold segmentation region. The classifier selects Normal, while the stroke segmenter candidate regions are: Bleeding, Ischemia. The class selection and region evidence do not agree.",
+        "review_reasons": [
+          "The classifier selects Normal, while the stroke segmenter candidate regions are: Bleeding, Ischemia. The class selection and region evidence do not agree."
+        ]
+      },
+      "text_json_agree": true
+    },
+    {
+      "sample": "10049.dcm",
+      "summary": {
+        "label": "Edema + Bleeding region(s) flagged",
+        "flagged_findings": [
+          "Edema",
+          "Bleeding"
+        ],
+        "normal_pattern": false,
+        "status": "complete",
+        "needs_review": false,
+        "reason": "Edema is checked independently. Stroke findings require the classifier-selected type and a matching above-threshold segmentation region.",
+        "review_reasons": []
+      },
+      "text_json_agree": true
+    }
+  ],
+  "browser_errors": [],
+  "mobile_horizontal_overflow": false,
+  "scope": "Software execution and report consistency on two examples; not disease accuracy or clinical validation"
+}

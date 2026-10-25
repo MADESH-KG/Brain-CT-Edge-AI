@@ -14,6 +14,7 @@ DEST=ROOT/'deployment/pi3_offline_bundle'
 FILES=[
     'app/brain_ct_app.py','.streamlit/config.toml',
     'deployment/combined_inference.py','deployment/edge_runtime.py','deployment/edge_inference.py',
+    'deployment/reporting.py',
     'preprocessing/ct_preprocessor.py','preprocessing/edema_image.py',
     'deployment/edema_mobilenetv3_final_float32.tflite',
     'deployment/edge_models/stroke_mobilenetv2_float32.tflite',
@@ -22,6 +23,7 @@ FILES=[
     'pi/check_device.py',
     'docs/PI_DEPLOYMENT.md','docs/PROJECT_REPORT_UPDATES.md',
     'results/device_verification/raspberry_pi3_2026-10-25.json',
+    'results/device_verification/ui_reports_2026-10-25.json',
 ]
 
 

@@ -164,6 +164,23 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual(calls[3].args[0][1][2], 'bleeding_candidate_mask_image')
         self.assertEqual(calls[4].args[0][1][2], 'bleeding_candidate_overlay_image')
 
+    def test_final_highlights_and_downloads_precede_processing_details(self):
+        from testing.test_reporting import sample_report
+        data = sample_report()
+        events = []
+        self.st.subheader.side_effect = lambda text: events.append(text)
+        self.st.download_button.side_effect = lambda *args, **kwargs: events.append(args[0])
+        with patch.object(self.app, 'image_grid'), patch.object(self.app, 'render_processing_pipeline', side_effect=lambda data: events.append('pipeline')):
+            self.app.render_results(data, source_name='scan.dcm')
+        self.assertLess(events.index('Download readable report (.txt)'), events.index('pipeline'))
+        self.assertLess(events.index('Final highlighted CT scan'), events.index('pipeline'))
+        downloads = self.st.download_button.call_args_list
+        self.assertEqual(len(downloads), 2)
+        self.assertIn('Flagged findings (2): Edema, Bleeding', downloads[0].args[1])
+        self.assertEqual(json.loads(downloads[1].args[1])['summary']['flagged_findings'], ['Edema', 'Bleeding'])
+        details = next(call for call in self.st.expander.call_args_list if call.args[0] == 'Processing details and candidate review')
+        self.assertFalse(details.kwargs['expanded'])
+
 
 if __name__ == '__main__':
     unittest.main()

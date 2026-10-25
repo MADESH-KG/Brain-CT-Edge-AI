@@ -17,7 +17,7 @@ Brain CT Edge AI is an offline academic prototype for individual 2D brain CT sli
 | Chapter 3: Flask and authenticated dashboard | Streamlit is the current dashboard on port 8501. Authentication, TLS, roles, and patient access control are not implemented. |
 | Chapters 3–4: touchscreen-specific display | The current verified display is an HDMI TV with Chromium kiosk mode; a touchscreen is not required. |
 | Chapter 5: edema-only pipeline | Expand to classification plus three segmenters, their input sizes, and sequential LiteRT execution. |
-| Chapter 5.12 / Chapter 6.11: old analysis button and UI | Replace screenshots/text with the blue single-upload UI and the exact button name **Analyse CT scan**. Include all intermediate processing views and JSON download. |
+| Chapter 5.12 / Chapter 6.11: old analysis button and UI | Replace screenshots/text with the blue single-upload UI and **Analyse CT scan**. Final highlights and text/JSON downloads appear before optional processing details. Clearly distinguish raw candidates from accepted findings. |
 | Chapter 5.15: `brainct-web.service` and old venv | Current service is `brainct-ai.service`; the new deployment is `/home/madesh/brainct-ui-20261025/brainct-pi3/.venv`. Legacy duplicate services were disabled. |
 | Chapters 5.14 / 6.13: USB batch processing | Keep as unfinished/experimental. The verified workflow is manual single-slice upload, including selecting a file from a mounted USB drive. |
 | Chapter 6: one final edema model | List all four actual TFLite files, shapes, thresholds, and sizes from the README. The edema architecture/output/0.30 threshold remain valid. |
@@ -50,7 +50,7 @@ Edema is independent. Stroke masks are accepted only for the classifier-selected
 | Ischemia positive mean Dice / IoU | 0.605 / 0.488 | 174 positive of 998 validation slices |
 | Physical Pi sample pipeline | 18.78 s | One four-model sample run, one thread |
 | Physical Pi peak test-process RSS | 172.98 MiB | Excludes full UI/browser/OS memory |
-| Focused software regressions | 31 passed | Software behavior, not clinical accuracy |
+| Focused software regressions | 39 passed | Software/report behavior, including both supported two-finding combinations; not clinical accuracy |
 
 Small differences from the PDF's edema figures reflect the latest saved TFLite component audit; use that audit consistently rather than mixing evaluation runs/metric definitions.
 

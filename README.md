@@ -31,9 +31,11 @@ The current app is [`app/brain_ct_app.py`](app/brain_ct_app.py), shared by the P
 2. Select **Analyse CT scan** to run all four checks sequentially.
 3. Review overall status, completed checks, processing time, and individual findings.
 4. Inspect original/preprocessed images, exact normalized inputs, probability maps, heatmaps, raw masks, classification scores, candidate decisions, and accepted overlays.
-5. Select **Download full JSON report** to save the result.
+5. Use **Download readable report (.txt)** or **Download full JSON report** below the summary. The CLI also saves both formats.
 
 Highlights use amber for edema, red for bleeding, and violet for ischemia; overlapping accepted regions blend colors. Raw stroke candidates remain visible when another class is selected. Partial results and model disagreements remain explicit review states.
+
+Final highlights appear before the optional **Processing details and candidate review** section. Candidate-only regions are explicitly unconfirmed; zero final highlighted area does not rule out a condition. Downloading a report preserves the current view without rerunning analysis.
 
 Current explanations are segmentation maps and descriptions of model evidence. Historical Grad-CAM utilities remain in `gradcam/`; Grad-CAM is not part of the current dashboard.
 
@@ -171,7 +173,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
   .venv/bin/python deployment/edge_inference.py all /path/to/slice.dcm
 ```
 
-Reports are saved to `deployment/demo_outputs/<input-stem>_all_result.json`, with images/arrays under `<input-stem>_combined/`. UI uploads use content-hashed filenames under `deployment/demo_uploads/`.
+Reports are saved to `deployment/demo_outputs/<input-stem>_all_result.json` and the matching `.txt` file, with images/arrays under `<input-stem>_combined/`. Reports include a UTC generation timestamp. UI uploads use content-hashed filenames under `deployment/demo_uploads/`.
 
 | Output | Purpose |
 |---|---|
@@ -182,6 +184,7 @@ Reports are saved to `deployment/demo_outputs/<input-stem>_all_result.json`, wit
 | Accepted masks/overlays | Review selected final regions |
 | `combined_overlay.png` | Display accepted findings together |
 | JSON | Class scores, thresholds, evidence, regions, model paths, review state, preprocessing, timing, output paths |
+| Readable text | Summary, multiple flagged findings, candidate-only and unavailable checks, class scores, area statistics, and interpretation limits |
 
 Uploads/reports stay on the host with no automatic deletion policy. LAN access transfers data between that host and the browser. The default app has no authentication, TLS, or role-based access; offline inference alone does not provide these controls.
 
@@ -270,10 +273,12 @@ Current confusion matrix, with reference labels as rows:
 Run the focused suite without training:
 
 ```powershell
-python -m unittest testing.test_app_regressions testing.test_combined_analysis testing.test_edge_runtime testing.test_offline_target -v
+python -m unittest testing.test_app_regressions testing.test_combined_analysis testing.test_edge_runtime testing.test_offline_target testing.test_reporting -v
 ```
 
-**31 tests passed** for UI/report behavior, stale results, preprocessing, class/region selection, partial failures, integer tensors, and offline target checks. Avoid indiscriminate discovery across research scripts: some start experiments or require datasets/checkpoints.
+**39 tests passed** for UI/report behavior, both supported two-finding combinations, text/JSON consistency, stale results, preprocessing, class/region selection, partial failures, integer tensors, and offline target checks. Browser checks also exercised real JPG/DICOM inputs, both report downloads, and desktop/mobile layouts. Avoid indiscriminate discovery across research scripts: some start experiments or require datasets/checkpoints.
+
+The [UI and reporting verification record](results/device_verification/ui_reports_2026-10-25.json) records live Pi browser tests: one example retained a review state with stroke candidates, and another flagged Edema + Bleeding. Both text and JSON downloads agreed with their respective results. These checks verify software behavior, not clinical accuracy.
 
 On a prepared Pi bundle:
 

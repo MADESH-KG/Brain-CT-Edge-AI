@@ -4,6 +4,7 @@ Segmentation maps are model predictions, not clinical diagnoses. Normal is only
 reported when all four models succeed and agree that no abnormality is flagged.
 """
 from pathlib import Path
+from datetime import datetime, timezone
 import time
 
 import cv2
@@ -17,7 +18,7 @@ FINDING_MODELS = {
 }
 COLORS = {'edema': (245, 158, 11), 'bleeding': (239, 68, 68), 'ischemia': (139, 92, 246)}
 NAMES = {'edema': 'Edema', 'bleeding': 'Bleeding', 'ischemia': 'Ischemia'}
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 STROKE_MASK_THRESHOLD = 0.5  # Matches training-time segmentation metrics.
 
 
@@ -326,6 +327,7 @@ def analyze_scan(input_path, output_dir=None, runtime=None):
         limitations.append('The edema model was evaluated on PHE-SICH JPG images; DICOM edema predictions are experimental.')
     return {
         'task': 'combined_ct_analysis', 'analysis_version': ANALYSIS_VERSION, 'input_file': str(input_path),
+        'generated_at_utc': datetime.now(timezone.utc).isoformat(),
         'input_type': metadata['source_type'], 'preprocessing': metadata,
         'summary': final_summary(findings, classification), 'classification': classification,
         'findings': findings, 'outputs': {'original_image': str(original_path), 'uploaded_original': str(uploaded_path), 'combined_overlay': str(combined_path)},

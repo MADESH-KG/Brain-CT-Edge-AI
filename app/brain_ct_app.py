@@ -10,6 +10,10 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from deployment.reporting import CAPABILITY_NOTE, build_text_report, finding_status, format_pixel_score
+
 INFERENCE = ROOT / "deployment" / "edge_inference.py"
 DEMO_DIR = ROOT / "deployment" / "demo_outputs"
 
@@ -61,7 +65,7 @@ def image_grid(specs, columns=3):
                                 source.convert("RGB"), (320, 320),
                                 method=Image.Resampling.BILINEAR, color="black",
                             )
-                        st.image(preview, width="stretch")
+                        st.image(preview, width=360)
                     else:
                         st.caption("Image unavailable")
                     st.caption(caption)
@@ -71,11 +75,13 @@ def apply_blue_theme():
     st.markdown('''
     <style>
     .stApp {background: #eef4ff; color: #102b50;}
-    [data-testid="stHeader"] {background: rgba(238,244,255,.94);}
+    [data-testid="stHeader"] {background: transparent; pointer-events: none;}
+    [data-testid="stHeader"] button {pointer-events: auto;}
+    [data-testid="stAppDeployButton"], .stDeployButton {display: none;}
     [data-testid="stSidebar"] {background: #102e59; color: #e7efff;}
     [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3,
     [data-testid="stSidebar"] p, [data-testid="stSidebar"] span {color: #e7efff;}
-    .block-container {max-width: 1380px; padding-top: 1.8rem;}
+    .block-container {max-width: 1380px; padding-top: 3.5rem;}
     .blue-hero {padding: 2.2rem 2.5rem; border-radius: 24px; margin-bottom: 1.5rem;
         color: white; background: linear-gradient(120deg,#123d84 0%,#2563eb 62%,#0284c7 100%);
         box-shadow: 0 16px 36px rgba(30,64,175,.16);}
@@ -93,13 +99,14 @@ def apply_blue_theme():
     [data-testid="stVerticalBlockBorderWrapper"] {border-color: #d6e4ff !important; border-radius:16px;}
     [data-testid="stMetric"] {background:#fff; border:1px solid #d6e4ff; border-radius:14px; padding:.85rem;}
     [data-testid="stMetricValue"] {color: #1647a4; font-size:1.55rem;}
+    [data-testid="stImage"] {margin-inline: auto; max-width:100%;}
     [data-testid="stBaseButton-primary"] {background:linear-gradient(100deg,#1d4ed8,#0284c7);
         border:0; border-radius:12px; min-height:3rem; font-weight:700;}
     .finding-name {font-weight:750; font-size:1.12rem; margin-bottom:.4rem; color:#102b50;}
     .colour-dot {display:inline-block; width:.7rem; height:.7rem; border-radius:50%; margin-right:.5rem;}
     .result-heading {background:#fff; border:1px solid #bcd3fc; border-left:5px solid #2563eb;
         border-radius:14px; padding:1.2rem 1.4rem; margin:.8rem 0 1.2rem;}
-    .result-heading h3 {margin:0; padding:0; color:#123d84;}
+    .result-heading h3 {margin:0; padding:0; color:#123d84; overflow-wrap:anywhere;}
     .result-heading p {margin:.5rem 0 0; color:#355579; line-height:1.6;}
     @media(max-width:700px) {.blue-hero {padding:1.4rem;} .block-container {padding-top:1rem;}}
     </style>
@@ -125,7 +132,7 @@ def render_processing_pipeline(data):
                 f"HU = stored pixel * {metadata['rescale_slope']:g} + {metadata['rescale_intercept']:g}. "
                 f"HU range: {metadata['hu_min']:.1f} to {metadata['hu_max']:.1f}."
             )
-        st.caption('The original DICOM display is not a model input; windowing and normalization happen before inference.')
+        st.caption('The original DICOM display is not a model input; windowing and normalization happen before inference.' if dicom else 'The uploaded image is converted to grayscale and resized separately for each model.')
 
     with st.expander('2 | Preprocessing and exact model inputs', expanded=True):
         if not inputs:
@@ -182,26 +189,17 @@ def render_processing_pipeline(data):
                           for name, score in classification['probabilities_percent'].items()], hide_index=True, width='stretch')
         candidates = []
         for key, finding in findings.items():
-            if finding['status'] != 'ok':
-                decision = 'Unavailable'
-            elif finding.get('detected') is True:
-                decision = 'Included in final highlights'
-            elif finding.get('selection_status') == 'unconfirmed':
-                decision = 'Unconfirmed: classifier unavailable'
-            elif finding.get('segmentation_detected') and finding.get('selection_status') == 'not_selected':
-                decision = 'Candidate only: classifier selected another class'
-            else:
-                decision = 'No region included in final highlights'
+            decision = finding_status(finding)
             candidates.append({'Finding': finding['name'], 'Candidate area (%)': finding.get('affected_area_percent'),
                                'Final highlighted area (%)': finding.get('highlighted_area_percent'), 'Decision': decision})
         st.dataframe(candidates, hide_index=True, width='stretch')
         image_grid([(finding['name'] + ' raw candidate overlay',
-                     'Before class selection: an unconfirmed candidate, not necessarily a final finding',
+                     finding_status(finding) + '; this view shows the raw segmentation before selection.',
                      finding.get('outputs', {}).get('candidate_overlay_image')) for finding in findings.values()])
         st.caption('Edema is evaluated independently. The stroke classifier selects one stroke type; the matching segmenter supplies its final highlight. Candidate masks are preserved here even when not selected.')
 
 
-def render_results(data):
+def render_results(data, source_name=None):
     summary = data['summary']
     findings = data['findings']
     st.subheader('AI result and review status')
@@ -223,12 +221,20 @@ def render_results(data):
     columns[1].metric('Findings with regions', str(len(summary['flagged_findings'])))
     columns[2].metric('Processing time', f'{data.get("processing_time_ms", 0) / 1000:.2f} s')
 
-    render_processing_pipeline(data)
+    st.caption(CAPABILITY_NOTE)
+    report_columns = st.columns(2)
+    report_stem = Path(source_name or data.get('input_file', 'scan')).stem
+    with report_columns[0]:
+        st.download_button('Download readable report (.txt)', build_text_report(data, source_name),
+                           file_name=f'{report_stem}_ct_analysis.txt', mime='text/plain', width='stretch', on_click='ignore')
+    with report_columns[1]:
+        st.download_button('Download full JSON report', json.dumps(data, indent=2),
+                           file_name=f'{report_stem}_ct_analysis.json', mime='application/json', width='stretch', on_click='ignore')
 
-    st.subheader('6 | Final highlighted CT scan')
+    st.subheader('Final highlighted CT scan')
     image_grid([
         ('CT slice', 'DICOM is displayed using a brain window; uploaded images retain their grayscale values.', data['outputs'].get('original_image')),
-        ('All predicted regions', 'Amber: edema · Red: bleeding · Violet: ischemia. Overlapping findings use blended colours.', data['outputs'].get('combined_overlay')),
+        ('Accepted regions', 'Amber: edema · Red: bleeding · Violet: ischemia. Candidate-only regions are excluded.', data['outputs'].get('combined_overlay')),
     ])
     st.caption('Highlights are predicted segmentation masks. Areas use each model input grid, including background; image-left/right is not patient-left/right.')
 
@@ -245,19 +251,15 @@ def render_results(data):
                     st.warning('Check unavailable')
                     st.write(finding['reason'])
                 else:
-                    if finding.get('selection_status') == 'not_selected':
-                        if finding.get('segmentation_detected'):
-                            st.write('**Candidate found | not selected by classifier**')
-                            st.caption(f'Candidate image area: {finding["affected_area_percent"]:.3f}% before class selection')
-                        else:
-                            st.write('No candidate region; class not selected')
-                    elif finding.get('selection_status') == 'unconfirmed':
-                        st.write('Unconfirmed: classification unavailable')
-                    else:
-                        st.write('**Region flagged**' if finding['detected'] else 'No above-threshold region')
-                    st.metric('Highlighted image area', f'{finding.get("highlighted_area_percent", finding["affected_area_percent"]):.3f}%')
-                    st.caption(f'Peak pixel score: {finding["max_probability"]:.1%} · Threshold: {finding["threshold"]:.2f}')
-                    st.caption(f'Candidate regions before class selection: {finding["region_count"]}')
+                    st.write('**' + finding_status(finding) + '**')
+                    st.metric('Final highlighted area', f'{finding.get("highlighted_area_percent", finding["affected_area_percent"]):.3f}%')
+                    st.caption(f'Candidate area: {finding["affected_area_percent"]:.3f}% · Candidate regions: {finding["region_count"]}')
+                    st.caption(f'Peak pixel score: {format_pixel_score(finding["max_probability"])} · Threshold: {finding["threshold"]:.2f}')
+
+    st.caption('Candidate only means unconfirmed. A 0% final highlight does not rule out that condition. Pixel scores are not diagnostic confidence.')
+
+    with st.expander('Processing details and candidate review', expanded=False):
+        render_processing_pipeline(data)
 
     st.subheader('Why the AI produced these findings')
     for key, finding in findings.items():
@@ -281,7 +283,7 @@ def render_results(data):
 
 
 def main():
-    st.set_page_config(page_title='Brain CT Edge AI', page_icon='🧠', layout='wide')
+    st.set_page_config(page_title='Brain CT Edge AI', page_icon='🧠', layout='wide', initial_sidebar_state='collapsed')
     apply_blue_theme()
     with st.sidebar:
         st.header('Brain CT Edge AI')
@@ -291,6 +293,7 @@ def main():
         st.caption('DICOM · JPG · PNG')
         st.caption('All processing stays on your device.')
         st.caption('Research preview · one 2D CT slice')
+        st.caption(CAPABILITY_NOTE)
     st.markdown('''
     <div class="blue-hero">
         <div class="hero-tag">LOCAL INTELLIGENCE · CLEARER INSIGHT</div>
@@ -309,6 +312,7 @@ def main():
             st.markdown(f'<div class="workflow-step"><strong>{title}</strong>{description}</div>', unsafe_allow_html=True)
 
     st.subheader('Upload your CT scan')
+    st.caption('One slice per analysis. Edema may coexist with one classifier-selected stroke finding.')
     uploaded = st.file_uploader('Brain CT slice', type=['dcm', 'dicom', 'jpg', 'jpeg', 'png'])
     if uploaded is None:
         st.session_state.pop('analysis_result', None)
@@ -322,7 +326,7 @@ def main():
     if not input_path.exists() or input_path.read_bytes() != content:
         input_path.write_bytes(content)
     st.caption(f'Loaded: {filename} · {"DICOM" if is_dicom(input_path) else "Image"} · All four checks will run')
-    result_key = (digest, filename, 'all-v3-float32')
+    result_key = (digest, filename, 'all-v4-reports')
     previous = st.session_state.get('analysis_result')
     if previous and previous['key'] != result_key:
         st.session_state.pop('analysis_result', None)
@@ -338,16 +342,17 @@ def main():
                 st.error(str(exc))
             else:
                 st.session_state['analysis_result'] = {'key': result_key, 'data': data}
-                status.update(label='Analysis complete', state='complete', expanded=False)
+                if data.get('summary', {}).get('status') == 'partial':
+                    status.update(label='Analysis finished with unavailable checks', state='error', expanded=False)
+                elif data.get('summary', {}).get('needs_review'):
+                    status.update(label='Analysis finished · review required', state='complete', expanded=False)
+                else:
+                    status.update(label='Analysis complete', state='complete', expanded=False)
 
     result = st.session_state.get('analysis_result')
     if result and result['key'] == result_key:
         data = result['data']
-        render_results(data)
-        st.download_button(
-            'Download full JSON report', json.dumps(data, indent=2),
-            file_name=f'{Path(filename).stem}_ct_analysis.json', mime='application/json',
-        )
+        render_results(data, source_name=filename)
         st.caption('AI research output for this slice. Clinical review is required to establish a diagnosis.')
 
 
