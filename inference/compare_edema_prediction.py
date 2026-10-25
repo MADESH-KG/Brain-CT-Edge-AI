@@ -1,3 +1,17 @@
+import os
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(
+    os.path.dirname(
+        os.path.dirname(
+            os.path.abspath(__file__)
+        )
+    )
+)
+
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 import tensorflow as tf
 import numpy as np
 import matplotlib.pyplot as plt
@@ -12,7 +26,7 @@ from preprocessing.edema_segmentation_generator import (
 # ============================================================
 
 MODEL_PATH = (
-    "models/checkpoints/edema_mobilenetv3/"
+    "models/checkpoints/edema_mobilenetv3_v2/"
     "best_model.keras"
 )
 
@@ -24,7 +38,7 @@ OUTPUT_PATH = (
     "edema_prediction_comparison.png"
 )
 
-THRESHOLD = 0.5
+THRESHOLD = 0.30
 
 
 # ============================================================

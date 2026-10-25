@@ -1,0 +1,292 @@
+{
+  "models": "Current local Float32 TFLite exports; previous INT8 classifier included for comparison",
+  "hardware": "Windows CPU with LiteRT; not a Raspberry Pi benchmark",
+  "scope": "Component metrics only, not a single combined-system accuracy or clinical validation",
+  "splits": {
+    "stroke_path_overlap": {
+      "train_validation": 0,
+      "train_test": 0,
+      "validation_test": 0
+    },
+    "edema_patient_overlap": {
+      "train_validation": 0,
+      "train_test": 0,
+      "validation_test": 0
+    },
+    "edema_path_overlap": {
+      "train_validation": 0,
+      "train_test": 0,
+      "validation_test": 0
+    },
+    "classifier_test_images_used_for_segmentation_training": 558,
+    "classifier_test_images": 665,
+    "stroke_split_unit": "random slices/files; patient-independent separation is not established by the split script",
+    "segmentation_masks": "derived by differencing annotation overlays; not independently adjudicated clinical masks",
+    "combined_independent_test_available": false
+  },
+  "stroke_classification": {
+    "float32": {
+      "samples": 665,
+      "accuracy": 0.8390977443609022,
+      "balanced_accuracy": 0.8248157082899059,
+      "confusion_matrix_true_rows": [
+        [
+          378,
+          51,
+          14
+        ],
+        [
+          8,
+          93,
+          12
+        ],
+        [
+          7,
+          15,
+          87
+        ]
+      ],
+      "per_class": {
+        "Normal": {
+          "support": 443,
+          "precision": 0.9618320610687023,
+          "recall": 0.8532731376975169,
+          "f1": 0.9043062200956937
+        },
+        "Ischemia": {
+          "support": 113,
+          "precision": 0.5849056603773585,
+          "recall": 0.8230088495575221,
+          "f1": 0.6838235294117647
+        },
+        "Bleeding": {
+          "support": 109,
+          "precision": 0.7699115044247787,
+          "recall": 0.7981651376146789,
+          "f1": 0.7837837837837838
+        }
+      }
+    },
+    "int8_previous": {
+      "samples": 665,
+      "accuracy": 0.843609022556391,
+      "balanced_accuracy": 0.7670176714412772,
+      "confusion_matrix_true_rows": [
+        [
+          407,
+          31,
+          5
+        ],
+        [
+          14,
+          94,
+          5
+        ],
+        [
+          21,
+          28,
+          60
+        ]
+      ],
+      "per_class": {
+        "Normal": {
+          "support": 443,
+          "precision": 0.920814479638009,
+          "recall": 0.9187358916478555,
+          "f1": 0.919774011299435
+        },
+        "Ischemia": {
+          "support": 113,
+          "precision": 0.6143790849673203,
+          "recall": 0.831858407079646,
+          "f1": 0.706766917293233
+        },
+        "Bleeding": {
+          "support": 109,
+          "precision": 0.8571428571428571,
+          "recall": 0.5504587155963303,
+          "f1": 0.6703910614525139
+        }
+      }
+    }
+  },
+  "edema_segmentation": {
+    "split": "test",
+    "samples": 536,
+    "positive_samples": 108,
+    "positive_mean_dice": 0.2702035393822945,
+    "positive_median_dice": 0.26825396825396824,
+    "positive_mean_iou": 0.17453707246255146,
+    "positive_nonempty_prediction_count": 102,
+    "positive_prediction_overlaps_reference_count": 83,
+    "negative_samples": 428,
+    "negative_false_positive_slices": 4,
+    "micro_pixel_precision": 0.3253975997658308,
+    "micro_pixel_recall": 0.3548627367525005,
+    "threshold": 0.3,
+    "negative_fp_by_category": {
+      "Normal": {
+        "samples": 428,
+        "false_positive_slices": 4
+      }
+    }
+  },
+  "bleeding_segmentation": {
+    "split": "validation",
+    "samples": 998,
+    "positive_samples": 179,
+    "positive_mean_dice": 0.7659646117227343,
+    "positive_median_dice": 0.8617886178861789,
+    "positive_mean_iou": 0.6683704592911017,
+    "positive_nonempty_prediction_count": 171,
+    "positive_prediction_overlaps_reference_count": 170,
+    "negative_samples": 819,
+    "negative_false_positive_slices": 118,
+    "micro_pixel_precision": 0.8304115634818419,
+    "micro_pixel_recall": 0.8335913567640568,
+    "threshold": 0.5,
+    "negative_fp_by_category": {
+      "Ischemia": {
+        "samples": 174,
+        "false_positive_slices": 48
+      },
+      "Normal": {
+        "samples": 645,
+        "false_positive_slices": 70
+      }
+    }
+  },
+  "ischemia_segmentation": {
+    "split": "validation",
+    "samples": 998,
+    "positive_samples": 174,
+    "positive_mean_dice": 0.6052246724425866,
+    "positive_median_dice": 0.6863358838900696,
+    "positive_mean_iou": 0.48809909855759287,
+    "positive_nonempty_prediction_count": 168,
+    "positive_prediction_overlaps_reference_count": 161,
+    "negative_samples": 824,
+    "negative_false_positive_slices": 375,
+    "micro_pixel_precision": 0.4670042135838296,
+    "micro_pixel_recall": 0.6919324636905793,
+    "threshold": 0.5,
+    "negative_fp_by_category": {
+      "Bleeding": {
+        "samples": 179,
+        "false_positive_slices": 135
+      },
+      "Normal": {
+        "samples": 645,
+        "false_positive_slices": 240
+      }
+    }
+  },
+  "pixel_integrity_audit": {
+    "image_count": 6650,
+    "unique_pixel_and_rescale_hashes": 6631,
+    "dicom_nonempty_group_fields": {},
+    "distinct_nonempty_patient_id_hashes": 0,
+    "cross_split_duplicate_groups": {
+      "train_validation": {
+        "unique_hashes": 4,
+        "examples": [
+          [
+            {
+              "split": "train",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/14221.dcm"
+            },
+            {
+              "split": "validation",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/12606.dcm"
+            }
+          ],
+          [
+            {
+              "split": "train",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/11123.dcm"
+            },
+            {
+              "split": "validation",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/10039.dcm"
+            }
+          ],
+          [
+            {
+              "split": "train",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/12254.dcm"
+            },
+            {
+              "split": "validation",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/15597.dcm"
+            }
+          ]
+        ]
+      },
+      "train_test": {
+        "unique_hashes": 4,
+        "examples": [
+          [
+            {
+              "split": "train",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/12837.dcm"
+            },
+            {
+              "split": "test",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/10865.dcm"
+            }
+          ],
+          [
+            {
+              "split": "train",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/13260.dcm"
+            },
+            {
+              "split": "test",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/15777.dcm"
+            }
+          ],
+          [
+            {
+              "split": "train",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/16806.dcm"
+            },
+            {
+              "split": "test",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/15461.dcm"
+            }
+          ]
+        ]
+      },
+      "validation_test": {
+        "unique_hashes": 1,
+        "examples": [
+          [
+            {
+              "split": "validation",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/11592.dcm"
+            },
+            {
+              "split": "test",
+              "label": "2",
+              "image_path": "dataset/stroke_source/Brain_Stroke_CT_Dataset/Bleeding/DICOM/15043.dcm"
+            }
+          ]
+        ]
+      }
+    },
+    "conflicting_class_duplicate_groups": 0
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "classifier_samples": 60,
+  "classifier_accuracy": 0.8666666666666667,
+  "classifier_keras_prediction_agreement": 1.0,
+  "max_classifier_score_difference": 1.150369644165039e-05,
+  "max_preprocessing_difference": 0.0,
+  "segmentation": [
+    {
+      "model": "bleeding",
+      "sample_category": "Normal",
+      "max_probability_difference": 6.817281246185303e-07,
+      "mask_agreement": 1.0
+    },
+    {
+      "model": "bleeding",
+      "sample_category": "Bleeding",
+      "max_probability_difference": 3.2782554626464844e-06,
+      "mask_agreement": 1.0
+    },
+    {
+      "model": "bleeding",
+      "sample_category": "Ischemia",
+      "max_probability_difference": 9.179115295410156e-06,
+      "mask_agreement": 1.0
+    },
+    {
+      "model": "ischemia",
+      "sample_category": "Normal",
+      "max_probability_difference": 9.685754776000977e-07,
+      "mask_agreement": 1.0
+    },
+    {
+      "model": "ischemia",
+      "sample_category": "Bleeding",
+      "max_probability_difference": 8.881092071533203e-06,
+      "mask_agreement": 1.0
+    },
+    {
+      "model": "ischemia",
+      "sample_category": "Ischemia",
+      "max_probability_difference": 1.4662742614746094e-05,
+      "mask_agreement": 1.0
+    }
+  ],
+  "case10049": {
+    "status": "ok",
+    "prediction": "Bleeding",
+    "confidence_percent": 78.798508644104,
+    "probabilities_percent": {
+      "Normal": 16.736051440238953,
+      "Ischemia": 4.465442895889282,
+      "Bleeding": 78.798508644104
+    },
+    "model": "deployment\\edge_models\\stroke_mobilenetv2_float32.tflite",
+    "reason": "The classifier ranks Bleeding highest (78.8%), followed by Normal (16.7%). It selects one stroke category for the whole slice; the matching segmenter supplies its highlighted regions. Edema is checked separately."
+  },
+  "hardware": "Windows x86-64 CPU; Raspberry Pi hardware not yet tested"
+}

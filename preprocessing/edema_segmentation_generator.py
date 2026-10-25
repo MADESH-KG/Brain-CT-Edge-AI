@@ -34,68 +34,7 @@ from PIL import Image
 import tensorflow as tf
 
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
-
-IMAGE_SIZE = (224, 224)
-
-
-# ============================================================
-# PATH RESOLUTION
-# ============================================================
-
-def resolve_path(path):
-    """
-    Convert Windows-style CSV paths to Linux/WSL paths.
-    """
-
-    path = str(path).strip()
-
-    path = path.replace("\\", "/")
-
-    return Path(path)
-
-
-# ============================================================
-# LOAD IMAGE
-# ============================================================
-
-def load_image(image_path):
-    """
-    Load and normalize a CT image.
-
-    Returns:
-        (320, 320, 1) float32
-        values in [0, 1]
-    """
-
-    image_path = resolve_path(image_path)
-
-    if not image_path.exists():
-        raise FileNotFoundError(
-            f"CT image not found:\n{image_path}"
-        )
-
-    image = Image.open(
-        image_path
-    ).convert("L")
-
-    image = image.resize(
-        IMAGE_SIZE,
-        Image.Resampling.BILINEAR
-    )
-
-    image = np.asarray(
-        image,
-        dtype=np.float32
-    )
-
-    image /= 255.0
-
-    image = image[..., np.newaxis]
-
-    return image
+from preprocessing.edema_image import IMAGE_SIZE, load_image, resolve_path
 
 
 # ============================================================

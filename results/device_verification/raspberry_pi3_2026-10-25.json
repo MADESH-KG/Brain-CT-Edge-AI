@@ -1,0 +1,43 @@
+{
+  "verified_date": "2026-10-25",
+  "timezone": "Asia/Kolkata",
+  "device": "Raspberry Pi 3 Model B",
+  "os": "Debian GNU/Linux 13 (trixie)",
+  "architecture": "aarch64",
+  "python": "3.13.5",
+  "glibc": "2.41",
+  "runtime": "ai-edge-litert 2.3.0",
+  "inference_threads": 1,
+  "offline_self_test": {
+    "exit_code": 0,
+    "all_four_models_completed": true,
+    "elapsed_seconds": 18.77810872200007,
+    "peak_process_memory_mib": 172.984375,
+    "network_blocked": true,
+    "tensorflow_loaded": false,
+    "sample_summary_status": "complete",
+    "scope": "One sample four-model pipeline run; not an accuracy or full-device memory benchmark"
+  },
+  "ui_app_test": {"exit_code": 0, "exceptions": [], "upload_widgets": 1},
+  "startup": {
+    "real_reboot_verified": true,
+    "active_service": "brainct-ai.service",
+    "enabled": true,
+    "active_after_reboot": true,
+    "health_endpoint": "/_stcore/health",
+    "health_response": "ok",
+    "streamlit_process_count_after_reboot": 1,
+    "chromium_kiosk_after_reboot": true,
+    "desktop_autologin_session": "rpd-labwc",
+    "disabled_legacy_services": ["brainct-streamlit.service", "brainct-web.service"],
+    "application_errors_seen_in_post_boot_journal": false
+  },
+  "ui_sha256": "d3fabbdc8719340451d7a723a76d660def7a34ba9dd4c2645bf0292c084d5033",
+  "model_sha256": {
+    "deployment/edge_models/stroke_mobilenetv2_float32.tflite": "11580b1c4a80473423d01b140a97ef3bc2d5b49f583f24b627ab624bca696e54",
+    "deployment/edema_mobilenetv3_final_float32.tflite": "30378c95d766b2325bd3521a8325b929f7a42683b9ad4da012f1b80b6450650c",
+    "deployment/edge_models/stroke_bleeding_segmentation_float32.tflite": "a1f9f0ba69b99456cc6b4547d17a64993c0cbc72a3655daef4006942d5abcfc2",
+    "deployment/edge_models/stroke_ischemia_segmentation_float32.tflite": "d0f5f31132c42f0b2caca7bc314654502c06f0c8e7df63b99d8779b231193cf8"
+  },
+  "evidence": "Recorded from SSH device commands, pi-self-test.json, UI AppTest output, service journal, and process inspection during deployment; summarized without login credentials or network address"
+}

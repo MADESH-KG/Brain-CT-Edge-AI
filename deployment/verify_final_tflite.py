@@ -815,34 +815,22 @@ print()
 
 print(
     "Minimum pixel agreement:",
-    f"{min(
-        r["pixel_agreement"]
-        for r in case_results
-    ):.8f}"
+    f"{min(r['pixel_agreement'] for r in case_results):.8f}"
 )
 
 print(
     "Minimum mask IoU:",
-    f"{min(
-        r["mask_iou"]
-        for r in case_results
-    ):.8f}"
+    f"{min(r['mask_iou'] for r in case_results):.8f}"
 )
 
 print(
     "Maximum mean probability diff:",
-    f"{max(
-        r["mean_probability_diff"]
-        for r in case_results
-    ):.8f}"
+    f"{max(r['mean_probability_diff'] for r in case_results):.8f}"
 )
 
 print(
     "Maximum Dice difference:",
-    f"{max(
-        r["dice_difference"]
-        for r in case_results
-    ):.8f}"
+    f"{max(r['dice_difference'] for r in case_results):.8f}"
 )
 
 

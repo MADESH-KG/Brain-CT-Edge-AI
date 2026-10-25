@@ -1,0 +1,19 @@
+{
+  "network_blocked": true,
+  "tensorflow_imported": false,
+  "keras_imported": false,
+  "classification": {
+    "status": "ok",
+    "prediction": "Bleeding",
+    "confidence_percent": 78.798508644104,
+    "probabilities_percent": {
+      "Normal": 16.736051440238953,
+      "Ischemia": 4.465442895889282,
+      "Bleeding": 78.798508644104
+    },
+    "model": "deployment\\edge_models\\stroke_mobilenetv2_float32.tflite",
+    "reason": "The classifier ranks Bleeding highest (78.8%), followed by Normal (16.7%). It selects one stroke category for the whole slice; the matching segmenter supplies its highlighted regions. Edema is checked separately."
+  },
+  "elapsed_pc_seconds": 5.311850699974457,
+  "pi_hardware_tested": false
+}

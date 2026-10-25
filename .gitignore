@@ -54,3 +54,36 @@ venv/
 brainct-venv/
 *.pyc
 __pycache__/
+
+# Generated offline delivery and runtime validation files
+deployment/edge_validation_runtime/
+deployment/edge_validation_wheels/
+deployment/pi3_wheelhouse/
+deployment/pi3_offline_bundle/
+brain_ct_pi3_offline_unified.zip
+
+# Python 3.13 ARM64 delivery
+deployment/pi3_wheelhouse_cp313/
+deployment/pi3_offline_bundle_cp313/
+brain_ct_pi3_offline_py313.zip
+
+# Workspace helpers, device-local records, and generated deliveries
+.tools/
+pi/DEPLOYMENT_CURRENT.md
+pi_package/
+brain_ct_pi3_package.zip
+*.whl
+*.npy
+*.npz
+*.backup
+*_backup.py
+*_backup2.py
+*_backup_ui.py
+*_before_*.py
+*_recovery_candidate.py
+edge_outputs/
+outputs/
+validation_examples_v2/
+
+# Publish the aggregate evaluation chart, without CT image outputs
+!results/project_audit/stroke_confusion_comparison.png

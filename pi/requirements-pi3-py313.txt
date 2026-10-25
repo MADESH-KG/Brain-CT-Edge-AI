@@ -1,0 +1,8 @@
+numpy==2.2.6
+Pillow==12.3.0
+pydicom==3.0.2
+opencv-python-headless==4.11.0.86
+ai-edge-litert==2.3.0
+streamlit==1.61.1
+pyarrow==24.0.0
+pip==26.2.2

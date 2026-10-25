@@ -1,1246 +1,355 @@
+from html import escape
+import hashlib
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pydicom
 import streamlit as st
-from PIL import Image
-
+from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-INFERENCE = ROOT / "deployment" / "final_inference.py"
+INFERENCE = ROOT / "deployment" / "edge_inference.py"
 DEMO_DIR = ROOT / "deployment" / "demo_outputs"
 
 
-# ============================================================
-# HELPERS
-# ============================================================
-
-def is_dicom(path: Path) -> bool:
+def is_dicom(path):
     if path.suffix.lower() in (".dcm", ".dicom"):
         return True
-
     try:
-        pydicom.dcmread(
-            str(path),
-            stop_before_pixels=True,
-        )
+        pydicom.dcmread(str(path), stop_before_pixels=True)
         return True
     except Exception:
         return False
 
 
-def safe_image(path_value):
-    path = ROOT / path_value
-    if path.exists():
-        return Image.open(path)
-    return None
-
-
-def metric_card(label, value, icon=""):
-    return (
-        f'<div class="metric-card">'
-        f'<div class="metric-icon">{icon}</div>'
-        f'<div>'
-        f'<div class="metric-label">{label}</div>'
-        f'<div class="metric-value">{value}</div>'
-        f'</div>'
-        f'</div>'
+def run_analysis(task, input_path):
+    """Read only a successful run's report and surface stdout CLI errors too."""
+    result = subprocess.run(
+        [sys.executable, str(INFERENCE), task, str(input_path)],
+        cwd=str(ROOT), capture_output=True, text=True,
     )
+    if result.returncode:
+        details = "\n".join(
+            part.strip() for part in (result.stdout, result.stderr) if part.strip()
+        )
+        raise RuntimeError(details or "Inference exited without an error message.")
+    report = DEMO_DIR / f"{input_path.stem}_{task}_result.json"
+    if not report.is_file():
+        raise RuntimeError("Inference finished without producing a result report.")
+    data = json.loads(report.read_text(encoding="utf-8"))
+    if Path(data["input_file"]).resolve() != input_path.resolve():
+        raise RuntimeError("The result report belongs to a different input file.")
+    return data
 
 
-def stage_card(number, title, subtitle, state="done"):
-    state_class = {
-        "done": "stage-done",
-        "active": "stage-active",
-        "pending": "stage-pending",
-    }.get(state, "stage-done")
-
-    return (
-        f'<div class="pipeline-stage {state_class}">'
-        f'<div class="pipeline-dot">{number}</div>'
-        f'<div>'
-        f'<div class="pipeline-title">{title}</div>'
-        f'<div class="pipeline-subtitle">{subtitle}</div>'
-        f'</div>'
-        f'</div>'
-    )
-
-
-# ============================================================
-# PAGE
-# ============================================================
-
-st.set_page_config(
-    page_title="Brain CT Edge AI",
-    page_icon="🧠",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+def image_grid(specs, columns=3):
+    """Use native containers and equal-width rows with a fixed display canvas."""
+    if not specs:
+        return
+    width = min(columns, len(specs))
+    for offset in range(0, len(specs), width):
+        row = st.columns(width)
+        for column, (title, caption, path_value) in zip(row, specs[offset:offset + width]):
+            with column:
+                with st.container(border=True):
+                    st.markdown(f"**{title}**")
+                    if path_value and (ROOT / path_value).is_file():
+                        with Image.open(ROOT / path_value) as source:
+                            preview = ImageOps.pad(
+                                source.convert("RGB"), (320, 320),
+                                method=Image.Resampling.BILINEAR, color="black",
+                            )
+                        st.image(preview, width="stretch")
+                    else:
+                        st.caption("Image unavailable")
+                    st.caption(caption)
 
 
-# ============================================================
-# PROFESSIONAL MEDICAL / TECHNICAL THEME
-# ============================================================
-
-st.markdown(
-    """
+def apply_blue_theme():
+    st.markdown('''
     <style>
-    @import url(
-        'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap'
-    );
-
-    :root {
-        --bg: #07111f;
-        --panel: rgba(15, 27, 45, 0.82);
-        --panel-soft: rgba(20, 34, 54, 0.62);
-        --border: rgba(148, 163, 184, 0.15);
-        --text: #edf4ff;
-        --muted: #91a2bb;
-        --cyan: #38bdf8;
-        --blue: #60a5fa;
-        --violet: #818cf8;
-        --green: #34d399;
-        --red: #fb7185;
-        --amber: #fbbf24;
-    }
-
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-    }
-
-    .stApp {
-        background:
-            radial-gradient(
-                circle at 12% 5%,
-                rgba(56,189,248,0.15),
-                transparent 28%
-            ),
-            radial-gradient(
-                circle at 86% 14%,
-                rgba(129,140,248,0.14),
-                transparent 30%
-            ),
-            radial-gradient(
-                circle at 52% 100%,
-                rgba(14,165,233,0.09),
-                transparent 32%
-            ),
-            linear-gradient(
-                135deg,
-                #06101d 0%,
-                #091625 52%,
-                #07111e 100%
-            );
-        color: var(--text);
-    }
-
-    .stApp::before {
-        content: "";
-        position: fixed;
-        inset: 0;
-        pointer-events: none;
-        opacity: 0.18;
-        background-image:
-            linear-gradient(
-                rgba(148,163,184,0.05) 1px,
-                transparent 1px
-            ),
-            linear-gradient(
-                90deg,
-                rgba(148,163,184,0.05) 1px,
-                transparent 1px
-            );
-        background-size: 44px 44px;
-        mask-image: linear-gradient(
-            to bottom,
-            black 0%,
-            transparent 90%
-        );
-    }
-
-    [data-testid="stHeader"] {
-        background: rgba(0,0,0,0);
-    }
-
-    [data-testid="stSidebar"] {
-        background:
-            linear-gradient(
-                180deg,
-                rgba(8,20,35,0.96),
-                rgba(7,15,28,0.96)
-            );
-        border-right: 1px solid var(--border);
-    }
-
-    .block-container {
-        max-width: 1440px;
-        padding-top: 1.2rem;
-        padding-bottom: 3rem;
-    }
-
-    .hero {
-        padding: 30px 32px;
-        border: 1px solid rgba(96,165,250,0.16);
-        border-radius: 24px;
-        background:
-            linear-gradient(
-                135deg,
-                rgba(14,165,233,0.13),
-                rgba(99,102,241,0.08)
-            ),
-            rgba(8,20,35,0.72);
-        box-shadow:
-            0 25px 60px rgba(0,0,0,0.24);
-        margin-bottom: 20px;
-    }
-
-    .eyebrow {
-        color: #7dd3fc;
-        font-size: 12px;
-        font-weight: 800;
-        letter-spacing: 1.8px;
-        text-transform: uppercase;
-        margin-bottom: 8px;
-    }
-
-    .hero h1 {
-        margin: 0;
-        font-size: 42px;
-        line-height: 1.05;
-        font-weight: 800;
-        letter-spacing: -1px;
-        background:
-            linear-gradient(
-                90deg,
-                #ecfeff,
-                #7dd3fc 45%,
-                #a5b4fc
-            );
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-    }
-
-    .hero p {
-        margin-top: 12px;
-        color: var(--muted);
-        font-size: 15px;
-        max-width: 860px;
-        line-height: 1.7;
-    }
-
-    .badge-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 9px;
-        margin-top: 18px;
-    }
-
-    .badge {
-        padding: 7px 12px;
-        border-radius: 999px;
-        background: rgba(56,189,248,0.07);
-        border: 1px solid rgba(56,189,248,0.16);
-        color: #bae6fd;
-        font-size: 11px;
-        font-weight: 700;
-    }
-
-    .section-title {
-        font-size: 23px;
-        font-weight: 800;
-        margin: 10px 0 4px 0;
-        color: var(--text);
-    }
-
-    .section-subtitle {
-        color: var(--muted);
-        font-size: 13px;
-        margin-bottom: 16px;
-    }
-
-    .glass {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 18px;
-        padding: 20px;
-        box-shadow: 0 18px 50px rgba(0,0,0,0.18);
-    }
-
-    .upload-card {
-        padding: 22px;
-        border-radius: 18px;
-        border: 1px dashed rgba(96,165,250,0.32);
-        background:
-            linear-gradient(
-                135deg,
-                rgba(56,189,248,0.055),
-                rgba(129,140,248,0.04)
-            );
-    }
-
-    .pipeline {
-        display: grid;
-        grid-template-columns: repeat(5, 1fr);
-        gap: 10px;
-        margin: 12px 0 20px 0;
-    }
-
-    .pipeline-stage {
-        position: relative;
-        min-height: 92px;
-        padding: 14px;
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        background: rgba(255,255,255,0.025);
-        display: flex;
-        gap: 11px;
-        align-items: flex-start;
-    }
-
-    .pipeline-stage:not(:last-child)::after {
-        content: "→";
-        position: absolute;
-        right: -18px;
-        top: 33px;
-        color: #64748b;
-        font-weight: 800;
-        z-index: 2;
-    }
-
-    .pipeline-dot {
-        width: 27px;
-        height: 27px;
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-        font-size: 11px;
-        font-weight: 800;
-    }
-
-    .stage-done .pipeline-dot {
-        background: linear-gradient(
-            135deg,
-            var(--cyan),
-            var(--violet)
-        );
-        color: #03111e;
-    }
-
-    .stage-active .pipeline-dot {
-        background: var(--amber);
-        color: #201000;
-    }
-
-    .stage-pending .pipeline-dot {
-        background: #243247;
-        color: #94a3b8;
-    }
-
-    .pipeline-title {
-        font-size: 12px;
-        color: #e2e8f0;
-        font-weight: 800;
-    }
-
-    .pipeline-subtitle {
-        margin-top: 4px;
-        font-size: 10.5px;
-        line-height: 1.45;
-        color: var(--muted);
-    }
-
-    .result-banner {
-        padding: 22px;
-        border-radius: 18px;
-        margin: 18px 0;
-        border: 1px solid;
-        text-align: center;
-    }
-
-    .result-positive {
-        background: rgba(248,113,113,0.09);
-        border-color: rgba(248,113,113,0.28);
-    }
-
-    .result-negative {
-        background: rgba(52,211,153,0.08);
-        border-color: rgba(52,211,153,0.25);
-    }
-
-    .result-title {
-        font-size: 24px;
-        font-weight: 800;
-    }
-
-    .result-sub {
-        margin-top: 5px;
-        color: var(--muted);
-        font-size: 12px;
-    }
-
-    .metrics {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 12px;
-        margin: 14px 0;
-    }
-
-    .metric-card {
-        display: flex;
-        gap: 12px;
-        align-items: center;
-        padding: 15px;
-        background: var(--panel-soft);
-        border: 1px solid var(--border);
-        border-radius: 14px;
-    }
-
-    .metric-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 12px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(56,189,248,0.09);
-        color: #7dd3fc;
-        font-size: 18px;
-    }
-
-    .metric-label {
-        font-size: 10px;
-        text-transform: uppercase;
-        letter-spacing: 0.7px;
-        color: var(--muted);
-        font-weight: 700;
-    }
-
-    .metric-value {
-        font-size: 21px;
-        color: var(--text);
-        font-weight: 800;
-        margin-top: 2px;
-    }
-
-    .why-card {
-        margin-top: 16px;
-        padding: 20px;
-        border-radius: 16px;
-        background:
-            linear-gradient(
-                135deg,
-                rgba(56,189,248,0.08),
-                rgba(129,140,248,0.07)
-            );
-        border: 1px solid rgba(96,165,250,0.20);
-    }
-
-    .why-title {
-        color: #bae6fd;
-        font-size: 14px;
-        font-weight: 800;
-        margin-bottom: 7px;
-    }
-
-    .why-text {
-        color: #d6deea;
-        font-size: 13px;
-        line-height: 1.65;
-    }
-
-    .image-panel {
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        padding: 10px;
-        background: rgba(255,255,255,0.02);
-        height: 100%;
-    }
-
-    .image-label {
-        color: #e2e8f0;
-        font-weight: 800;
-        font-size: 12px;
-        margin-bottom: 2px;
-    }
-
-    .image-caption {
-        color: var(--muted);
-        font-size: 10px;
-        margin-bottom: 8px;
-    }
-
-    .disclaimer {
-        margin-top: 18px;
-        padding: 13px 15px;
-        border-radius: 10px;
-        background: rgba(148,163,184,0.05);
-        border-left: 3px solid #64748b;
-        color: #9aa8ba;
-        font-size: 11.5px;
-        line-height: 1.55;
-    }
-
-    .side-card {
-        padding: 14px 2px;
-    }
-
-    .side-title {
-        color: #dbeafe;
-        font-size: 13px;
-        font-weight: 800;
-        margin-bottom: 7px;
-    }
-
-    .side-text {
-        color: #8fa1b8;
-        font-size: 11px;
-        line-height: 1.55;
-    }
-
-    @media (max-width: 900px) {
-        .pipeline {
-            grid-template-columns: 1fr;
-        }
-
-        .pipeline-stage:not(:last-child)::after {
-            display: none;
-        }
-
-        .metrics {
-            grid-template-columns: repeat(2, 1fr);
-        }
-
-        .hero h1 {
-            font-size: 34px;
-        }
-    }
+    .stApp {background: #eef4ff; color: #102b50;}
+    [data-testid="stHeader"] {background: rgba(238,244,255,.94);}
+    [data-testid="stSidebar"] {background: #102e59; color: #e7efff;}
+    [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] p, [data-testid="stSidebar"] span {color: #e7efff;}
+    .block-container {max-width: 1380px; padding-top: 1.8rem;}
+    .blue-hero {padding: 2.2rem 2.5rem; border-radius: 24px; margin-bottom: 1.5rem;
+        color: white; background: linear-gradient(120deg,#123d84 0%,#2563eb 62%,#0284c7 100%);
+        box-shadow: 0 16px 36px rgba(30,64,175,.16);}
+    .blue-hero h1 {color: white; font-size: clamp(1.8rem,4vw,2.8rem); padding: .3rem 0;}
+    .blue-hero p {color: #e0edff; max-width: 760px; margin: .5rem 0; line-height: 1.7;}
+    .hero-tag {font-size: .72rem; font-weight: 700; letter-spacing: .15em; color:#bfdbfe;}
+    .hero-chips {display:flex; flex-wrap:wrap; gap:.6rem; margin-top:1.1rem;}
+    .hero-chips span {font-size:.75rem; border:1px solid #93c5fd66; border-radius:100px;
+        padding:.3rem .8rem; background:#ffffff14; color:white;}
+    .workflow-step {padding: 1rem 1.1rem; background: #fff; border: 1px solid #d6e4ff;
+        border-radius: 14px; color: #1e40af; margin-bottom: 1rem; font-size:.88rem;}
+    .workflow-step strong {display:block; color:#123d84; margin-bottom:.2rem;}
+    [data-testid="stFileUploader"] {padding: .5rem; border-radius:16px; background:#fff;}
+    [data-testid="stFileUploaderDropzone"] {background:#f5f9ff; border:1px dashed #7daaff;}
+    [data-testid="stVerticalBlockBorderWrapper"] {border-color: #d6e4ff !important; border-radius:16px;}
+    [data-testid="stMetric"] {background:#fff; border:1px solid #d6e4ff; border-radius:14px; padding:.85rem;}
+    [data-testid="stMetricValue"] {color: #1647a4; font-size:1.55rem;}
+    [data-testid="stBaseButton-primary"] {background:linear-gradient(100deg,#1d4ed8,#0284c7);
+        border:0; border-radius:12px; min-height:3rem; font-weight:700;}
+    .finding-name {font-weight:750; font-size:1.12rem; margin-bottom:.4rem; color:#102b50;}
+    .colour-dot {display:inline-block; width:.7rem; height:.7rem; border-radius:50%; margin-right:.5rem;}
+    .result-heading {background:#fff; border:1px solid #bcd3fc; border-left:5px solid #2563eb;
+        border-radius:14px; padding:1.2rem 1.4rem; margin:.8rem 0 1.2rem;}
+    .result-heading h3 {margin:0; padding:0; color:#123d84;}
+    .result-heading p {margin:.5rem 0 0; color:#355579; line-height:1.6;}
+    @media(max-width:700px) {.blue-hero {padding:1.4rem;} .block-container {padding-top:1rem;}}
     </style>
-    """,
-    unsafe_allow_html=True,
-)
+    ''', unsafe_allow_html=True)
 
 
-# ============================================================
-# SIDEBAR
-# ============================================================
+def render_processing_pipeline(data):
+    """Show saved intermediate arrays rather than simulated processing stages."""
+    findings = data['findings']
+    inputs = data.get('model_inputs', {})
+    metadata = data.get('preprocessing', {})
+    dicom = data.get('input_type') == 'dicom'
+    st.subheader('Analysis process')
+    st.caption('Original scan -> preprocessing -> probability maps -> segmentation -> class selection -> final highlights')
 
-with st.sidebar:
-    st.markdown(
-        """
-        <div class="side-card">
-            <div class="side-title">SYSTEM</div>
-            <div class="side-text">
-                Brain CT Edge AI<br>
-                Local TFLite inference<br>
-                No cloud inference required
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown("---")
-
-    st.markdown(
-        """
-        <div class="side-card">
-            <div class="side-title">MODELS</div>
-            <div class="side-text">
-                <b>Stroke</b><br>
-                MobileNetV2 · INT8<br><br>
-                <b>Edema</b><br>
-                MobileNetV3Small + U-Net · V2 · Float32<br><br>
-                Input size: 224 × 224
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown("---")
-
-    st.markdown(
-        """
-        <div class="side-card">
-            <div class="side-title">SUPPORTED INPUTS</div>
-            <div class="side-text">
-                DICOM → Stroke analysis<br>
-                JPG / PNG → Edema segmentation
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-# ============================================================
-# HERO
-# ============================================================
-
-st.markdown(
-    """
-    <div class="hero">
-        <div class="eyebrow">Edge AI · Medical Imaging Research</div>
-        <h1>🧠 Brain CT Edge AI</h1>
-        <p>
-            A local, lightweight brain CT analysis interface that exposes
-            the complete processing flow — from image preparation and
-            segmentation to the final model output and evidence behind it.
-        </p>
-        <div class="badge-row">
-            <span class="badge">MobileNetV2 · Stroke · INT8</span>
-            <span class="badge">MobileNetV3Small + U-Net · Edema · V2</span>
-            <span class="badge">TensorFlow Lite</span>
-            <span class="badge">Raspberry Pi Ready</span>
-            <span class="badge">Local / Offline Inference</span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-
-# ============================================================
-# UPLOAD
-# ============================================================
-
-st.markdown(
-    '<div class="section-title">Scan Analysis</div>',
-    unsafe_allow_html=True,
-)
-
-st.markdown(
-    '<div class="section-subtitle">'
-    'Upload a brain CT file to start the analysis pipeline.'
-    '</div>',
-    unsafe_allow_html=True,
-)
-
-uploaded = st.file_uploader(
-    "Upload Brain CT scan",
-    type=[
-        "dcm",
-        "dicom",
-        "jpg",
-        "jpeg",
-        "png",
-    ],
-)
-
-
-if uploaded:
-    upload_dir = (
-        ROOT
-        / "deployment"
-        / "demo_uploads"
-    )
-
-    upload_dir.mkdir(
-        exist_ok=True
-    )
-
-    input_path = (
-        upload_dir
-        / uploaded.name
-    )
-
-    input_path.write_bytes(
-        uploaded.getbuffer()
-    )
-
-    file_is_dicom = is_dicom(
-        input_path
-    )
-
-    file_type = (
-        "DICOM"
-        if file_is_dicom
-        else "CT image"
-    )
-
-    st.markdown(
-        f"""
-        <div class="glass">
-            <b>Loaded file:</b> {uploaded.name}
-            &nbsp;&nbsp;·&nbsp;&nbsp;
-            <b>Detected input:</b> {file_type}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.write("")
-
-    if st.button(
-        "🔍  START AI ANALYSIS",
-        type="primary",
-        use_container_width=True,
-    ):
-
-        # ----------------------------------------------------
-        # DICOM / STROKE
-        # ----------------------------------------------------
-
-        if file_is_dicom:
-            status = st.status(
-                "Running DICOM analysis...",
-                expanded=True,
+    with st.expander('1 | Original scan and grayscale preparation', expanded=True):
+        image_grid([
+            ('Original scan', 'Stored DICOM pixels scaled for display only' if dicom else 'Uploaded image before grayscale conversion', data['outputs'].get('uploaded_original')),
+            ('Brain-windowed CT' if dicom else 'Grayscale CT', 'HU conversion and brain window C40 / W120' if dicom else 'Grayscale conversion without cropping, flipping, or rotation', data['outputs'].get('original_image')),
+        ])
+        if dicom and 'hu_min' in metadata:
+            st.write(
+                f"HU = stored pixel * {metadata['rescale_slope']:g} + {metadata['rescale_intercept']:g}. "
+                f"HU range: {metadata['hu_min']:.1f} to {metadata['hu_max']:.1f}."
             )
+        st.caption('The original DICOM display is not a model input; windowing and normalization happen before inference.')
 
-            status.write(
-                "① Reading DICOM pixel data"
-            )
-            time.sleep(0.2)
-
-            status.write(
-                "② Converting pixel values to Hounsfield Units"
-            )
-            time.sleep(0.2)
-
-            status.write(
-                "③ Applying brain CT window C40 / W120"
-            )
-            time.sleep(0.2)
-
-            status.write(
-                "④ Running MobileNetV2 INT8 classifier"
-            )
-
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(INFERENCE),
-                    "stroke",
-                    str(input_path),
-                ],
-                cwd=str(ROOT),
-                capture_output=True,
-                text=True,
-            )
-
-            status.update(
-                label="Analysis complete",
-                state="complete",
-                expanded=False,
-            )
-
-            if result.returncode != 0:
-                st.error(
-                    "Inference failed."
-                )
-                st.code(
-                    result.stderr
-                )
-            else:
-                result_file = (
-                    DEMO_DIR
-                    / f"{input_path.stem}_stroke_result.json"
-                )
-
-                if result_file.exists():
-                    data = json.loads(
-                        result_file.read_text()
-                    )
-
-                    prediction = data[
-                        "prediction"
-                    ]
-
-                    confidence = data[
-                        "confidence_percent"
-                    ]
-
-                    st.markdown(
-                        '<div class="section-title">'
-                        'Processing Pipeline'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
-
-                    st.markdown(
-                        '<div class="pipeline">'
-                        + stage_card(
-                            "1",
-                            "Raw DICOM",
-                            "Original slice data",
-                        )
-                        + stage_card(
-                            "2",
-                            "HU Conversion",
-                            "Pixel values → HU",
-                        )
-                        + stage_card(
-                            "3",
-                            "Brain Window",
-                            "C40 / W120",
-                        )
-                        + stage_card(
-                            "4",
-                            "224 × 224",
-                            "Model-ready input",
-                        )
-                        + stage_card(
-                            "5",
-                            "AI Classification",
-                            "MobileNetV2 INT8",
-                        )
-                        + "</div>",
-                        unsafe_allow_html=True,
-                    )
-
-                    col1, col2 = st.columns(2)
-
-                    raw_img = safe_image(
-                        data["raw_image"]
-                    )
-                    windowed_img = safe_image(
-                        data["display_image"]
-                    )
-
-                    with col1:
-                        st.markdown(
-                            '<div class="image-panel">'
-                            '<div class="image-label">Stage 1 · Raw DICOM</div>'
-                            '<div class="image-caption">Before brain-window preprocessing</div>',
-                            unsafe_allow_html=True,
-                        )
-
-                        if raw_img:
-                            st.image(
-                                raw_img,
-                                use_container_width=True,
-                            )
-
-                        st.markdown(
-                            '</div>',
-                            unsafe_allow_html=True,
-                        )
-
-                    with col2:
-                        st.markdown(
-                            '<div class="image-panel">'
-                            '<div class="image-label">Stage 2/3 · Model Input</div>'
-                            '<div class="image-caption">Brain-windowed 224 × 224 image</div>',
-                            unsafe_allow_html=True,
-                        )
-
-                        if windowed_img:
-                            st.image(
-                                windowed_img,
-                                use_container_width=True,
-                            )
-
-                        st.markdown(
-                            '</div>',
-                            unsafe_allow_html=True,
-                        )
-
-                    is_normal = (
-                        prediction == "Normal"
-                    )
-
-                    if is_normal:
-                        result_class = "result-negative"
-                        result_title = "✅ NORMAL CLASSIFICATION"
-                    elif prediction == "Ischemia":
-                        result_class = "result-positive"
-                        result_title = "⚠️ ISCHEMIA CLASSIFICATION"
-                    else:
-                        result_class = "result-positive"
-                        result_title = "🩸 BLEEDING CLASSIFICATION"
-
-                    st.markdown(
-                        f"""
-                        <div class="result-banner {result_class}">
-                            <div class="result-title">{result_title}</div>
-                            <div class="result-sub">
-                                Predicted class: {prediction}
-                            </div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-                    st.markdown(
-                        '<div class="metrics">'
-                        + metric_card(
-                            "Confidence",
-                            f"{confidence:.2f}%",
-                            "◎",
-                        )
-                        + metric_card(
-                            "Inference",
-                            f"{data.get('inference_time_ms', 0):.0f} ms",
-                            "⚡",
-                        )
-                        + metric_card(
-                            "Input",
-                            "224 × 224",
-                            "◫",
-                        )
-                        + metric_card(
-                            "Model",
-                            "INT8",
-                            "AI",
-                        )
-                        + '</div>',
-                        unsafe_allow_html=True,
-                    )
-
-                    st.markdown(
-                        f"""
-                        <div class="why-card">
-                            <div class="why-title">
-                                🔎 Why did the model produce this result?
-                            </div>
-                            <div class="why-text">
-                                {data.get("reason", "No explanation was generated.")}
-                            </div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-                    st.markdown(
-                        '<div class="section-title">'
-                        'Class Probability Profile'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
-
-                    for label, value in data[
-                        "probabilities_percent"
-                    ].items():
-                        st.markdown(
-                            f"**{label}** · {value:.2f}%"
-                        )
-                        st.progress(
-                            float(value) / 100.0
-                        )
-
-                    st.download_button(
-                        "⬇️ Download JSON Report",
-                        result_file.read_bytes(),
-                        file_name=result_file.name,
-                        mime="application/json",
-                        use_container_width=True,
-                    )
-
-                    st.markdown(
-                        '<div class="disclaimer">'
-                        '⚠ This is an AI-assisted research/screening system. '
-                        'The explanation describes model output and does not '
-                        'establish a medical diagnosis or causal explanation.'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
-
-        # ----------------------------------------------------
-        # IMAGE / EDEMA
-        # ----------------------------------------------------
-
+    with st.expander('2 | Preprocessing and exact model inputs', expanded=True):
+        if not inputs:
+            st.info('This saved result has no preprocessing previews. Select Analyse CT scan again to generate the complete workflow.')
         else:
-            status = st.status(
-                "Running edema segmentation...",
-                expanded=True,
-            )
-
-            status.write(
-                "① Validating CT image representation"
-            )
-            time.sleep(0.2)
-
-            status.write(
-                "② Converting to grayscale and resizing to 224 × 224"
-            )
-            time.sleep(0.2)
-
-            status.write(
-                "③ Running MobileNetV3Small + U-Net segmentation"
-            )
-
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(INFERENCE),
-                    "edema",
-                    str(input_path),
-                ],
-                cwd=str(ROOT),
-                capture_output=True,
-                text=True,
-            )
-
-            status.write(
-                "④ Generating probability map, binary mask and overlay"
-            )
-            status.update(
-                label="Segmentation complete",
-                state="complete",
-                expanded=False,
-            )
-
-            if result.returncode != 0:
-                st.error(
-                    "Edema inference failed."
-                )
-                st.code(
-                    result.stderr
-                )
+            labels = {'classifier': 'Stroke classifier', 'edema': 'Edema segmenter', 'bleeding': 'Bleeding segmenter', 'ischemia': 'Ischemia segmenter'}
+            specs, rows = [], []
+            for key, label in labels.items():
+                value = inputs.get(key)
+                if value:
+                    specs.append((label, f"Shape: {' x '.join(map(str, value['shape']))} | {value['dtype']} | normalized to [0, 1]", value['image']))
+                    rows.append({'Model input': label, 'Tensor shape': str(value['shape']), 'Type': value['dtype'], 'Minimum': value['min'], 'Maximum': value['max']})
+                else:
+                    st.caption(f'{label}: no input preview was captured for this check.')
+            image_grid(specs, columns=2)
+            st.dataframe(rows, hide_index=True, width='stretch')
+        st.caption('Previews scale normalized arrays back to display brightness. The recorded values are the per-image model inputs; one batch dimension is added for inference.')
+        if dicom:
+            st.write('Stroke models use brain window C40/W120.')
+            if 'edema_window_center' in metadata and 'edema_window_width' in metadata:
+                st.write(f"Edema model window for this run: C{metadata['edema_window_center']:g}/W{metadata['edema_window_width']:g}.")
             else:
-                result_file = (
-                    DEMO_DIR
-                    / f"{input_path.stem}_edema_result.json"
+                st.caption('The edema DICOM window was not recorded for this run.')
+        else:
+            st.write('Classifier: area resize to 224 x 224 RGB. Edema: Pillow bilinear resize to 224 x 224 grayscale. Stroke segmentation: Half-pixel bilinear resize to 256 x 256 grayscale.')
+
+    with st.expander('3 | Model probability maps', expanded=True):
+        heatmaps = st.checkbox('Show colour heatmaps', value=True, key='workflow_heatmaps')
+        specs = []
+        for key, finding in findings.items():
+            outputs = finding.get('outputs', {})
+            path = outputs.get('heatmap_image') if heatmaps else outputs.get('probability_image')
+            if not path:
+                path = outputs.get('probability_image')
+            specs.append((finding['name'], 'Model pixel scores before thresholding; not a lesion diagnosis', path))
+        image_grid(specs)
+        st.caption('Colour scale: blue near 0, green/yellow near 0.5, red near 1. In grayscale, brighter means higher score. A high peak pixel score does not measure detection accuracy.')
+
+    with st.expander('4 | Segmentation before class selection', expanded=True):
+        specs = []
+        for key, finding in findings.items():
+            outputs = finding.get('outputs', {})
+            threshold = finding.get('threshold')
+            caption = f"White = pixel score >= {threshold:.2f}; {finding.get('region_count', 0)} candidate region(s)" if threshold is not None else 'Model check unavailable'
+            specs.append((finding['name'] + ' candidate mask', caption, outputs.get('candidate_mask_image')))
+        image_grid(specs)
+        st.caption('These are raw model candidate masks. Stroke candidates still need class selection; they are not automatically final findings.')
+
+    with st.expander('5 | Classification and candidate review', expanded=True):
+        classification = data['classification']
+        st.write(classification['reason'])
+        if classification['status'] == 'ok':
+            st.dataframe([{'Stroke class': name, 'Class score (%)': round(score, 2)}
+                          for name, score in classification['probabilities_percent'].items()], hide_index=True, width='stretch')
+        candidates = []
+        for key, finding in findings.items():
+            if finding['status'] != 'ok':
+                decision = 'Unavailable'
+            elif finding.get('detected') is True:
+                decision = 'Included in final highlights'
+            elif finding.get('selection_status') == 'unconfirmed':
+                decision = 'Unconfirmed: classifier unavailable'
+            elif finding.get('segmentation_detected') and finding.get('selection_status') == 'not_selected':
+                decision = 'Candidate only: classifier selected another class'
+            else:
+                decision = 'No region included in final highlights'
+            candidates.append({'Finding': finding['name'], 'Candidate area (%)': finding.get('affected_area_percent'),
+                               'Final highlighted area (%)': finding.get('highlighted_area_percent'), 'Decision': decision})
+        st.dataframe(candidates, hide_index=True, width='stretch')
+        image_grid([(finding['name'] + ' raw candidate overlay',
+                     'Before class selection: an unconfirmed candidate, not necessarily a final finding',
+                     finding.get('outputs', {}).get('candidate_overlay_image')) for finding in findings.values()])
+        st.caption('Edema is evaluated independently. The stroke classifier selects one stroke type; the matching segmenter supplies its final highlight. Candidate masks are preserved here even when not selected.')
+
+
+def render_results(data):
+    summary = data['summary']
+    findings = data['findings']
+    st.subheader('AI result and review status')
+    heading = summary['label']
+    if summary.get('needs_review') and not heading.startswith('Review required'):
+        heading = 'Review required | ' + heading
+    st.markdown(
+        f'<div class="result-heading"><h3>{escape(heading)}</h3>'
+        f'<p>{escape(summary["reason"])}</p></div>', unsafe_allow_html=True,
+    )
+    if summary['status'] == 'partial':
+        st.warning('Some checks are unavailable. Review the individual findings; this is an incomplete analysis.')
+    elif summary.get('needs_review'):
+        st.warning('The models disagree or could not establish a normal pattern. Review the classifier and region maps together.')
+
+    completed = sum(item['status'] == 'ok' for item in findings.values()) + int(data['classification']['status'] == 'ok')
+    columns = st.columns(3)
+    columns[0].metric('Model checks completed', f'{completed} / 4')
+    columns[1].metric('Findings with regions', str(len(summary['flagged_findings'])))
+    columns[2].metric('Processing time', f'{data.get("processing_time_ms", 0) / 1000:.2f} s')
+
+    render_processing_pipeline(data)
+
+    st.subheader('6 | Final highlighted CT scan')
+    image_grid([
+        ('CT slice', 'DICOM is displayed using a brain window; uploaded images retain their grayscale values.', data['outputs'].get('original_image')),
+        ('All predicted regions', 'Amber: edema · Red: bleeding · Violet: ischemia. Overlapping findings use blended colours.', data['outputs'].get('combined_overlay')),
+    ])
+    st.caption('Highlights are predicted segmentation masks. Areas use each model input grid, including background; image-left/right is not patient-left/right.')
+
+    columns = st.columns(3)
+    for column, (key, finding) in zip(columns, findings.items()):
+        with column:
+            with st.container(border=True):
+                colour = finding.get('highlight_color', '#64748b')
+                st.markdown(
+                    f'<div class="finding-name"><span class="colour-dot" style="background:{escape(colour)}"></span>'
+                    f'{escape(finding["name"])}</div>', unsafe_allow_html=True,
                 )
-
-                if result_file.exists():
-                    data = json.loads(
-                        result_file.read_text()
-                    )
-
-                    detected = data[
-                        "edema_detected"
-                    ]
-
-                    affected_pct = data.get(
-                        "affected_area_percent",
-                        0.0,
-                    )
-
-                    st.markdown(
-                        '<div class="section-title">'
-                        'Edema Segmentation Pipeline'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
-
-                    st.markdown(
-                        '<div class="pipeline">'
-                        + stage_card(
-                            "1",
-                            "Original CT",
-                            "Uploaded image",
-                        )
-                        + stage_card(
-                            "2",
-                            "Preprocessing",
-                            "Grayscale + 224 × 224",
-                        )
-                        + stage_card(
-                            "3",
-                            "Probability",
-                            "Pixel-level model output",
-                        )
-                        + stage_card(
-                            "4",
-                            "Segmentation",
-                            "Thresholded mask",
-                        )
-                        + stage_card(
-                            "5",
-                            "Affected Area",
-                            "Highlighted on CT",
-                        )
-                        + "</div>",
-                        unsafe_allow_html=True,
-                    )
-
-                    image_specs = [
-                        (
-                            "Original CT",
-                            "Uploaded image",
-                            data["outputs"].get(
-                                "original_image"
-                            ),
-                        ),
-                        (
-                            "Preprocessed CT",
-                            "224 × 224 grayscale model input",
-                            data["outputs"].get(
-                                "preprocessed_image"
-                            ),
-                        ),
-                        (
-                            "Probability Heatmap",
-                            "Model confidence distribution",
-                            data["outputs"].get(
-                                "heatmap_image"
-                            ),
-                        ),
-                        (
-                            "Binary Segmentation",
-                            f"Threshold = {data['threshold']:.2f}",
-                            data["outputs"].get(
-                                "mask_image"
-                            ),
-                        ),
-                        (
-                            "Affected Area",
-                            "Predicted region highlighted",
-                            data["outputs"].get(
-                                "overlay_image"
-                            ),
-                        ),
-                    ]
-
-                    first = st.columns(3)
-
-                    for column, (
-                        title,
-                        caption,
-                        path,
-                    ) in zip(
-                        first,
-                        image_specs[:3],
-                    ):
-                        with column:
-                            st.markdown(
-                                f"""
-                                <div class="image-panel">
-                                    <div class="image-label">
-                                        {title}
-                                    </div>
-                                    <div class="image-caption">
-                                        {caption}
-                                    </div>
-                                """,
-                                unsafe_allow_html=True,
-                            )
-
-                            img = safe_image(
-                                path
-                            )
-
-                            if img:
-                                st.image(
-                                    img,
-                                    use_container_width=True,
-                                )
-
-                            st.markdown(
-                                "</div>",
-                                unsafe_allow_html=True,
-                            )
-
-                    second = st.columns(2)
-
-                    for column, (
-                        title,
-                        caption,
-                        path,
-                    ) in zip(
-                        second,
-                        image_specs[3:],
-                    ):
-                        with column:
-                            st.markdown(
-                                f"""
-                                <div class="image-panel">
-                                    <div class="image-label">
-                                        {title}
-                                    </div>
-                                    <div class="image-caption">
-                                        {caption}
-                                    </div>
-                                """,
-                                unsafe_allow_html=True,
-                            )
-
-                            img = safe_image(
-                                path
-                            )
-
-                            if img:
-                                st.image(
-                                    img,
-                                    use_container_width=True,
-                                )
-
-                            st.markdown(
-                                "</div>",
-                                unsafe_allow_html=True,
-                            )
-
-                    if detected:
-                        result_class = "result-positive"
-                        result_title = "🔴 EDEMA REGION DETECTED"
+                if finding['status'] != 'ok':
+                    st.warning('Check unavailable')
+                    st.write(finding['reason'])
+                else:
+                    if finding.get('selection_status') == 'not_selected':
+                        if finding.get('segmentation_detected'):
+                            st.write('**Candidate found | not selected by classifier**')
+                            st.caption(f'Candidate image area: {finding["affected_area_percent"]:.3f}% before class selection')
+                        else:
+                            st.write('No candidate region; class not selected')
+                    elif finding.get('selection_status') == 'unconfirmed':
+                        st.write('Unconfirmed: classification unavailable')
                     else:
-                        result_class = "result-negative"
-                        result_title = "✅ NO ABOVE-THRESHOLD REGION"
+                        st.write('**Region flagged**' if finding['detected'] else 'No above-threshold region')
+                    st.metric('Highlighted image area', f'{finding.get("highlighted_area_percent", finding["affected_area_percent"]):.3f}%')
+                    st.caption(f'Peak pixel score: {finding["max_probability"]:.1%} · Threshold: {finding["threshold"]:.2f}')
+                    st.caption(f'Candidate regions before class selection: {finding["region_count"]}')
 
-                    st.markdown(
-                        f"""
-                        <div class="result-banner {result_class}">
-                            <div class="result-title">
-                                {result_title}
-                            </div>
-                            <div class="result-sub">
-                                Segmentation result from the V2 deployment model
-                            </div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
+    st.subheader('Why the AI produced these findings')
+    for key, finding in findings.items():
+        with st.expander(f'{finding["name"]} — model evidence', expanded=finding.get('detected') is True):
+            st.write(finding['reason'])
+            if finding['status'] == 'ok':
+                outputs = finding['outputs']
+                st.caption(f'Model: {finding["model"]} · Input: {finding["input_size"]}')
 
-                    st.markdown(
-                        '<div class="metrics">'
-                        + metric_card(
-                            "Affected Area",
-                            f"{affected_pct:.2f}%",
-                            "◈",
-                        )
-                        + metric_card(
-                            "Max Probability",
-                            f"{data.get('max_probability', 0) * 100:.2f}%",
-                            "◉",
-                        )
-                        + metric_card(
-                            "Threshold",
-                            f"{data['threshold']:.2f}",
-                            "⊙",
-                        )
-                        + metric_card(
-                            "Inference",
-                            f"{data.get('inference_time_ms', 0):.0f} ms",
-                            "⚡",
-                        )
-                        + '</div>',
-                        unsafe_allow_html=True,
-                    )
+    classification = data['classification']
+    with st.expander('Whole-slice stroke classification', expanded=summary.get('needs_review', False)):
+        st.write(classification['reason'])
+        if classification['status'] == 'ok':
+            for name, score in classification['probabilities_percent'].items():
+                st.write(f'{name}: {score:.2f}%')
+                st.progress(min(1.0, max(0.0, score / 100)))
+    st.caption('Pixel and class scores describe model output; they are not accuracy measurements or a clinical explanation of disease cause.')
+    with st.expander('Input compatibility and interpretation'):
+        for limitation in data.get('limitations', []):
+            st.write(f'• {limitation}')
 
-                    st.markdown(
-                        f"""
-                        <div class="why-card">
-                            <div class="why-title">
-                                🔎 Why did the model produce this result?
-                            </div>
-                            <div class="why-text">
-                                {data.get("reason", "No explanation was generated.")}
-                            </div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
 
-                    st.download_button(
-                        "⬇️ Download JSON Report",
-                        result_file.read_bytes(),
-                        file_name=result_file.name,
-                        mime="application/json",
-                        use_container_width=True,
-                    )
+def main():
+    st.set_page_config(page_title='Brain CT Edge AI', page_icon='🧠', layout='wide')
+    apply_blue_theme()
+    with st.sidebar:
+        st.header('Brain CT Edge AI')
+        st.caption('SINGLE-SCAN ANALYSIS')
+        st.markdown('**One upload. Four model checks.**\n\nEdema segmentation\n\nBleeding segmentation\n\nIschemia segmentation\n\nNormal / stroke classification')
+        st.divider()
+        st.caption('DICOM · JPG · PNG')
+        st.caption('All processing stays on your device.')
+        st.caption('Research preview · one 2D CT slice')
+    st.markdown('''
+    <div class="blue-hero">
+        <div class="hero-tag">LOCAL INTELLIGENCE · CLEARER INSIGHT</div>
+        <h1>Brain CT Edge AI</h1>
+        <p>Explore your CT slice with a unified analysis of edema, bleeding,
+        and ischemia — with highlighted regions and evidence behind every finding.</p>
+        <div class="hero-chips"><span>Region highlighting</span><span>Model evidence</span>
+        <span>Local inference</span></div>
+    </div>
+    ''', unsafe_allow_html=True)
+    for column, title, description in zip(
+        st.columns(3), ['01 · Upload', '02 · Analyse', '03 · Understand'],
+        ['Choose a DICOM or grayscale CT image.', 'Run all four model checks together.', 'View regions, scores, and explanations.'],
+    ):
+        with column:
+            st.markdown(f'<div class="workflow-step"><strong>{title}</strong>{description}</div>', unsafe_allow_html=True)
 
-                    st.markdown(
-                        '<div class="disclaimer">'
-                        '⚠ The highlighted region represents the model\'s '
-                        'segmentation output. It is not proof of a clinical '
-                        'diagnosis or a statement of disease cause. Clinical '
-                        'confirmation is required.'
-                        '</div>',
-                        unsafe_allow_html=True,
-                    )
+    st.subheader('Upload your CT scan')
+    uploaded = st.file_uploader('Brain CT slice', type=['dcm', 'dicom', 'jpg', 'jpeg', 'png'])
+    if uploaded is None:
+        st.session_state.pop('analysis_result', None)
+        return
+    content = bytes(uploaded.getbuffer())
+    digest = hashlib.sha256(content).hexdigest()[:20]
+    filename = Path(uploaded.name).name
+    upload_dir = ROOT / 'deployment' / 'demo_uploads'
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    input_path = upload_dir / f'{digest}_{filename}'
+    if not input_path.exists() or input_path.read_bytes() != content:
+        input_path.write_bytes(content)
+    st.caption(f'Loaded: {filename} · {"DICOM" if is_dicom(input_path) else "Image"} · All four checks will run')
+    result_key = (digest, filename, 'all-v3-float32')
+    previous = st.session_state.get('analysis_result')
+    if previous and previous['key'] != result_key:
+        st.session_state.pop('analysis_result', None)
+
+    if st.button('Analyse CT scan', type='primary', width='stretch'):
+        st.session_state.pop('analysis_result', None)
+        with st.status('Analysing your CT slice...', expanded=True) as status:
+            st.write('Running edema, bleeding, ischemia, and whole-slice classification checks.')
+            try:
+                data = run_analysis('all', input_path)
+            except (OSError, ValueError, KeyError, RuntimeError) as exc:
+                status.update(label='Analysis failed', state='error')
+                st.error(str(exc))
+            else:
+                st.session_state['analysis_result'] = {'key': result_key, 'data': data}
+                status.update(label='Analysis complete', state='complete', expanded=False)
+
+    result = st.session_state.get('analysis_result')
+    if result and result['key'] == result_key:
+        data = result['data']
+        render_results(data)
+        st.download_button(
+            'Download full JSON report', json.dumps(data, indent=2),
+            file_name=f'{Path(filename).stem}_ct_analysis.json', mime='application/json',
+        )
+        st.caption('AI research output for this slice. Clinical review is required to establish a diagnosis.')
+
+
+if __name__ == '__main__':
+    main()

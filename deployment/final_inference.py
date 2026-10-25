@@ -26,6 +26,8 @@ PROJECT_ROOT = Path(
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from preprocessing.edema_image import load_image
+
 
 # ============================================================
 # FINAL DEPLOYMENT MODELS
@@ -534,34 +536,15 @@ def preprocess_edema_image(
     image_path
 ):
     """
-    Validated edema JPG/PNG pipeline:
+    Edema JPG/PNG pipeline, shared with training and evaluation:
 
     JPG/PNG
        -> grayscale
+       -> Pillow 224x224 bilinear
        -> divide by 255
-       -> 224x224 bilinear
        -> float32 [0,1]
     """
-    image = Image.open(
-        image_path
-    ).convert("L")
-
-    image = np.asarray(
-        image,
-        dtype=np.float32,
-    )
-
-    image = (
-        image
-        /
-        255.0
-    )
-
-    image = tf.image.resize(
-        image[..., np.newaxis],
-        [224, 224],
-        method="bilinear",
-    ).numpy()
+    image = load_image(image_path)
 
     return image.astype(
         np.float32
@@ -953,7 +936,8 @@ def generate_edema_reason(
 # ============================================================
 
 def run_edema_inference(
-    input_path
+    input_path,
+    capture_input=None,
 ):
     """
     Final edema inference for JPG, PNG, or DICOM.
@@ -1015,6 +999,9 @@ def run_edema_inference(
     # ========================================================
     # RUN TFLITE
     # ========================================================
+
+    if capture_input is not None:
+        capture_input(image)
 
     start = time.perf_counter()
 
@@ -1342,6 +1329,8 @@ def save_edema_outputs(
 def print_usage():
     print(
         "Usage:\n"
+        "  Complete CT analysis:\n"
+        "    python deployment/final_inference.py all <file.dcm|file.png|file.jpg>\n\n"
         "\n"
         "  JPG / PNG edema:\n"
         "    python deployment/final_inference.py "
@@ -1397,6 +1386,18 @@ def main():
         sys.exit(1)
 
     ensure_output_dir()
+
+    if task == "all":
+        from deployment.combined_inference import analyze_scan
+        try:
+            result = analyze_scan(input_path)
+            report = OUT_DIR / f"{input_path.stem}_all_result.json"
+            report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        except Exception as exc:
+            print(f"Combined CT analysis failed: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps(result, indent=2))
+        return
 
     # ========================================================
     # STROKE
